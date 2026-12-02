@@ -124,10 +124,29 @@ PiFinder and install the software again on a larger card.
 At each start, when the card is almost full, the PiFinder deletes the files that no version
 uses before the software starts.  The start then takes longer.
 
-To send the details of a failed update to the PiFinder team, use **Download All Logs** on
-the Logs page of the
-:ref:`web interface <connectivity:web interface>`.  The download contains the record of the
-last failed update.
+
+
+Getting the details of a failure
+--------------------------------
+
+Each time an update fails, the PiFinder rolls back, or the software does not start, the
+PiFinder writes a **diagnostics record**.  It is a text file with the cause, the free space
+and the last log lines.  Send it to the PiFinder team when you ask for help.  There are
+three ways to get it:
+
+- **With the SD card in a computer.**  Turn the PiFinder off and put the SD card in a card
+  reader.  The computer shows a drive named **FIRMWARE**.  Open the file
+  **PIFINDER-DIAG.TXT** on it.  This works with no network, also when the PiFinder does not
+  start.  It contains the newest record only.
+- **Over the network, also when the software does not start.**  Open the SMB share of the
+  PiFinder (see :ref:`connectivity:shared data access`), then the **diagnostics** folder.
+  It contains the 5 newest records.
+- **When the software runs.**  Use **Download All Logs** on the Logs page of the
+  :ref:`web interface <connectivity:web interface>`.  The download contains the 5 newest
+  records.
+
+In recovery mode, the second line of the screen shows the newest record as **Last fault**,
+with its time.
 
 
 The camera view is blank or black

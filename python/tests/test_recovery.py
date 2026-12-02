@@ -290,3 +290,46 @@ def test_recovery_lists_the_generation_that_boots_now():
 def test_the_generation_that_boots_now_is_marked():
     entry = {**ROLLBACK[0], "default": True}
     assert _entry_row_parts(entry) == ("> ", "v3.1.0")
+
+
+@pytest.mark.unit
+def test_recovery_shows_the_newest_fault(tmp_path):
+    from datetime import datetime, timezone
+
+    from PiFinder import diagnostics
+    from PiFinder.ui.software import _fault_line
+
+    record = diagnostics.Record(
+        tmp_path / "x.txt",
+        datetime(2026, 12, 2, 8, 0, tzinfo=timezone.utc),
+        "app-not-starting",
+    )
+    line = _fault_line(record)
+    assert line is not None
+    assert line.startswith("Last fault: App did not start 02 Dec ")
+    assert _fault_line(None) is None
+    unknown = diagnostics.Record(record.path, record.time, "new-event")
+    assert "new-event" in (_fault_line(unknown) or "")
+
+
+@pytest.mark.unit
+def test_only_recovery_mode_reads_the_fault():
+    ui = _software(recovery_mode=True, wifi="AP")
+    record = MagicMock(event="trial-rollback")
+    with (
+        patch.object(UISoftware, "_list_rollback_targets", return_value=ROLLBACK),
+        patch("PiFinder.ui.software.diagnostics.newest", return_value=None) as newest,
+    ):
+        ui.active()
+        newest.assert_called_once()
+    assert ui._fault_line is None
+    del record
+
+    ui = _software(recovery_mode=False, wifi="Client")
+    with (
+        patch.object(UISoftware, "_start_refresh"),
+        patch("PiFinder.ui.software._load_cached_manifest", return_value=None),
+        patch("PiFinder.ui.software.diagnostics.newest") as newest,
+    ):
+        ui.active()
+        newest.assert_not_called()

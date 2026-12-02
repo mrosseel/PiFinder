@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable
 
-from PiFinder import delta_updates, generations
+from PiFinder import delta_updates, diagnostics, generations
 
 logger = logging.getLogger("PiFinder.nixos_upgrade")
 
@@ -38,9 +38,9 @@ CURRENT_BUILD_FILE = Path("/var/lib/pifinder/current-build.json")
 BUILD_LABELS_FILE = Path("/var/lib/pifinder/build-labels.json")
 MAX_BUILD_LABELS = 20
 CAMERA_TYPE_FILE = Path("/var/lib/pifinder/camera-type")
-# The record of the last failed upgrade: the status, the error and the tail of
-# the nix log. /run is lost at a restart, so it goes to /var/lib.
-LAST_FAILURE_FILE = Path("/var/lib/pifinder/last-upgrade-failure.json")
+# The attachment of the diagnostics record of a failed upgrade: the status,
+# the store path, the error and the tail of the nix log.
+FAILURE_ATTACHMENT = RUN_DIR / "upgrade-failure.txt"
 SYSTEM_PROFILE = "/nix/var/nix/profiles/system"
 # Free space that the upgrade keeps on top of the download. The activation,
 # the boot loader files and the app need space after the build.
@@ -913,33 +913,44 @@ def is_no_space(exc: BaseException) -> bool:
     return NO_SPACE_TEXT in str(exc)
 
 
-def record_failure(
+def write_diagnostics(
+    event: str,
     status: str,
+    store_path: str,
     exc: BaseException,
-    record: Path | None = None,
+    attachment: Path | None = None,
     log_file: Path | None = None,
 ) -> None:
-    """Keep the status, the error and the tail of the nix log of a failed
-    upgrade, so that they are there after a restart."""
-    record = record or LAST_FAILURE_FILE
+    """Write the diagnostics record of a failed upgrade (ADR 0038): the
+    status, the store path, the error and the tail of the nix log. The
+    record stays after a restart, and it is on the FAT partition and the
+    Samba share."""
+    attachment = attachment or FAILURE_ATTACHMENT
     log_file = log_file or UPGRADE_LOG_FILE
     try:
-        tail = log_file.read_text().splitlines()[-20:]
+        tail = log_file.read_text().splitlines()[-40:]
     except OSError:
         tail = []
-    data = {
-        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "status": status,
-        "error": str(exc)[:1000],
-        "log_tail": tail,
-    }
+    text = "\n".join(
+        [
+            f"Status: {status}",
+            f"Store path: {store_path}",
+            f"Error: {str(exc)[:2000]}",
+            "Nix log, last lines:",
+            *tail,
+            "",
+        ]
+    )
     try:
-        record.parent.mkdir(parents=True, exist_ok=True)
-        tmp = record.with_name(f".{record.name}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(data, indent=1) + "\n")
-        os.replace(tmp, record)
-    except OSError as exc_write:
-        logger.warning("cannot record the upgrade failure: %s", exc_write)
+        attachment.parent.mkdir(parents=True, exist_ok=True)
+        attachment.write_text(text)
+        command(
+            [diagnostics.WRITER, event, status, str(attachment)],
+            check=False,
+            timeout=120,
+        )
+    except Exception as exc_write:  # noqa: BLE001 — a failure path calls this
+        logger.warning("cannot write the diagnostics record: %s", exc_write)
 
 
 def cleanup_old_generations() -> None:
@@ -960,6 +971,7 @@ def cleanup_old_generations() -> None:
 def run_upgrade(ref_file: Path, default_camera: str) -> int:
     terminal = False
     selected_unavailable = False
+    store_path = ""
     try:
         write_status("starting")
         stop_btrfs_tidy()
@@ -1039,18 +1051,17 @@ def run_upgrade(ref_file: Path, default_camera: str) -> int:
         persist_current_build(store_path, selection)
         cleanup_old_generations()
         arm_boot_counter(boot_target=store_path)
-        LAST_FAILURE_FILE.unlink(missing_ok=True)
         write_status("rebooting")
         command(["systemctl", "reboot"])
         terminal = True
         return 0
-    except UnavailableError as exc:
-        record_failure("unavailable", exc)
+    except UnavailableError:
         return 1
     except Exception as exc:
         logger.exception("upgrade failed: %s", exc)
+        # A build that is gone or a cache that cannot be reached is not a
+        # fault of the device: the status says it, and no record is written.
         if terminal or selected_unavailable:
-            record_failure("connfail", exc)
             return 1
         if is_no_space(exc):
             # Delete what the failed download left, so that the app and the
@@ -1058,11 +1069,12 @@ def run_upgrade(ref_file: Path, default_camera: str) -> int:
             collect_garbage()
             needed = getattr(exc, "needed", 0)
             free = free_bytes()
-            write_status(f"nospace {needed} {free}")
-            record_failure(f"nospace {needed} {free}", exc)
+            status = f"nospace {needed} {free}"
+            write_status(status)
+            write_diagnostics("update-nospace", status, store_path, exc)
             return 1
         write_status("failed")
-        record_failure("failed", exc)
+        write_diagnostics("update-failed", "failed", store_path, exc)
         return 1
 
 

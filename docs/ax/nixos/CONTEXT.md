@@ -75,6 +75,10 @@ _Avoid_: "recovery chord" (one input, not a chord).
 The interactive rescue environment the **recovery hold** boots into: the update screen alone (no camera/solver/positioning), offering the local generation overview — marking the generation that was about to boot and each **confirmed generation** — plus the normal internet channels. Choosing a generation is *sticky* (it becomes the boot default); an internet pick installs through the ordinary upgrade flow and faces a **trial** like any install. If recovery mode itself fails its **health check**, the device falls back to a blind **generation rollback** to the newest confirmed generation. Never touches user data.
 _Avoid_: "safe mode" (nothing about the broken build is run "safely" — recovery either works or falls through), "factory reset" (nothing is wiped).
 
+**Diagnostics record**:
+The one text file that each failure of the device writes through `pifinder-diagnostics`: an update failure, a **trial** rollback, a recovery failure, a **confirmed generation** whose app does not start, a boot counter fallback, and the space guard when it freed space. It holds the event, the generation, the free space, the app state, the error and the end of the journal. It is in `/var/lib/pifinder/diagnostics` (the 5 newest), in `PiFinder_data/diagnostics` on the Samba share, and as `PIFINDER-DIAG.TXT` on the FAT partition (the newest). Recovery mode shows the newest one as "Last fault".
+_Avoid_: "evidence", "crash log", "failure log" (one record type for all failures).
+
 **Generation rollback**:
 The instance-local revert to an earlier NixOS generation. Triggered automatically by the **watchdog** when a **trial** fails, or manually. Bounded — local generations are pruned to three (the running one plus two rollback targets, surfaced in the Software screen's Rollback channel).
 

@@ -24,7 +24,7 @@ def _no_host_btrfs(monkeypatch, tmp_path):
     # No test reads the free space of the host or writes to /var/lib.
     monkeypatch.setattr(nixos_upgrade, "free_bytes", lambda *_a: 10**12)
     monkeypatch.setattr(
-        nixos_upgrade, "LAST_FAILURE_FILE", tmp_path / "last-upgrade-failure.json"
+        nixos_upgrade, "FAILURE_ATTACHMENT", tmp_path / "upgrade-failure.txt"
     )
     monkeypatch.setattr(nixos_upgrade, "UPGRADE_LOG_FILE", tmp_path / "nix.log")
 
@@ -1198,12 +1198,18 @@ def test_run_upgrade_full_card_during_the_build_writes_nospace(tmp_path, monkeyp
     rc = nixos_upgrade.run_upgrade(ref_file, "imx462")
 
     needed = 300 * MIB + nixos_upgrade.SPACE_RESERVE_BYTES
+    status = f"nospace {needed} {50 * MIB}"
     assert rc == 1
-    assert statuses[-1] == f"nospace {needed} {50 * MIB}"
+    assert statuses[-1] == status
     assert ["nix-store", "--gc"] in commands
-    record = json.loads(nixos_upgrade.LAST_FAILURE_FILE.read_text())
-    assert record["status"] == f"nospace {needed} {50 * MIB}"
-    assert "No space left on device" in record["log_tail"][-1]
+    attachment = str(nixos_upgrade.FAILURE_ATTACHMENT)
+    assert commands[-1] == [
+        "pifinder-diagnostics",
+        "update-nospace",
+        status,
+        attachment,
+    ]
+    assert "No space left on device" in nixos_upgrade.FAILURE_ATTACHMENT.read_text()
 
 
 @pytest.mark.unit
@@ -1263,40 +1269,53 @@ def test_run_upgrade_full_card_at_activation_writes_nospace(tmp_path, monkeypatc
 
 
 @pytest.mark.unit
-def test_run_upgrade_failure_is_recorded(tmp_path, monkeypatch):
+def test_run_upgrade_failure_writes_a_diagnostics_record(tmp_path, monkeypatch):
     ref_file = tmp_path / "ref"
     ref_file.write_text(STORE)
     statuses = _capture_status(monkeypatch)
     _failing_build(monkeypatch, "line 1\nerror: hash mismatch\n")
+    commands = _capture_commands(monkeypatch)
 
     rc = nixos_upgrade.run_upgrade(ref_file, "imx462")
 
     assert rc == 1
     assert statuses[-1] == "failed"
-    record = json.loads(nixos_upgrade.LAST_FAILURE_FILE.read_text())
-    assert record["status"] == "failed"
-    assert record["error"] == "nix build failed rc=1"
-    assert record["log_tail"] == ["line 1", "error: hash mismatch"]
+    attachment = nixos_upgrade.FAILURE_ATTACHMENT
+    assert commands == [
+        ["pifinder-diagnostics", "update-failed", "failed", str(attachment)]
+    ]
+    assert attachment.read_text() == (
+        f"Status: failed\nStore path: {STORE}\nError: nix build failed rc=1\n"
+        "Nix log, last lines:\nline 1\nerror: hash mismatch\n"
+    )
 
 
 @pytest.mark.unit
-def test_run_upgrade_success_removes_the_failure_record(tmp_path, monkeypatch):
+@pytest.mark.parametrize("availability", ["absent", "unreachable"])
+def test_run_upgrade_writes_no_record_for_a_missing_build(
+    tmp_path, monkeypatch, availability
+):
+    """A build that is gone or a cache that cannot be reached is not a fault
+    of the device."""
     ref_file = tmp_path / "ref"
     ref_file.write_text(STORE)
-    nixos_upgrade.LAST_FAILURE_FILE.write_text("{}")
     _capture_status(monkeypatch)
-    monkeypatch.setattr(nixos_upgrade, "CURRENT_BUILD_FILE", tmp_path / "build.json")
+    _failing_build(monkeypatch, "")
     monkeypatch.setattr(
-        nixos_upgrade,
-        "estimate_download",
-        lambda _store: nixos_upgrade.DownloadEstimate(()),
+        nixos_upgrade, "classify_store_path", lambda _store: availability
     )
-    monkeypatch.setattr(nixos_upgrade, "run_build", lambda _store, _estimate, **_kw: 0)
-    monkeypatch.setattr(nixos_upgrade, "load_selection", dict)
-    monkeypatch.setattr(nixos_upgrade, "check_root_mountable", lambda _system: None)
-    monkeypatch.setattr(nixos_upgrade, "activate_system", lambda _store, _camera: None)
-    monkeypatch.setattr(nixos_upgrade, "cleanup_old_generations", lambda: None)
-    _capture_commands(monkeypatch)
+    commands = _capture_commands(monkeypatch)
 
-    assert nixos_upgrade.run_upgrade(ref_file, "imx462") == 0
-    assert not nixos_upgrade.LAST_FAILURE_FILE.exists()
+    assert nixos_upgrade.run_upgrade(ref_file, "imx462") == 1
+    assert not [c for c in commands if c[0] == "pifinder-diagnostics"]
+
+
+@pytest.mark.unit
+def test_a_record_that_cannot_be_written_does_not_stop_the_upgrade(
+    tmp_path, monkeypatch
+):
+    def fail(_args, **_kwargs):
+        raise FileNotFoundError("pifinder-diagnostics")
+
+    monkeypatch.setattr(nixos_upgrade, "command", fail)
+    nixos_upgrade.write_diagnostics("update-failed", "failed", STORE, RuntimeError())
