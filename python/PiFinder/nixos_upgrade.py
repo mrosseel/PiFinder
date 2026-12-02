@@ -46,6 +46,9 @@ SYSTEM_PROFILE = "/nix/var/nix/profiles/system"
 # the boot loader files and the app need space after the build.
 SPACE_RESERVE_BYTES = 512 * 1024**2
 NO_SPACE_TEXT = "No space left on device"
+# Substrings (lowercase) that indicate a full file system in nix or SQLite
+# errors from nix-daemon.
+NO_SPACE_TEXTS = ("no space left on device", "database or disk is full")
 # Arms pifinder-watchdog: present = the next boot is a trial of an unproven
 # generation (roll back on failure); absent = committed system, never touched.
 TRIAL_MARKER_FILE = Path("/var/lib/pifinder/trial-generation.json")
@@ -468,6 +471,26 @@ class _DownloadProgress:
         write_status(f"downloading {self._paths_done}/{denom} paths", self.status_file)
 
 
+def _log_tail_line(line: str) -> str | None:
+    """Extract a diagnostic line from nix's internal-json output, or None for
+    high-frequency progress/activity lines that would evict errors from the
+    short log tail."""
+    stripped = line.rstrip()
+    if not stripped.startswith("@nix "):
+        return stripped
+    try:
+        payload = json.loads(stripped[5:])
+    except json.JSONDecodeError:
+        return stripped
+    action = payload.get("action")
+    if action == "msg":
+        msg = payload.get("msg")
+        return msg if isinstance(msg, str) else stripped
+    if action in ("result", "start", "stop", "setPhase"):
+        return None
+    return stripped
+
+
 def run_build(
     store_path: str,
     estimate: DownloadEstimate,
@@ -517,6 +540,7 @@ def run_build(
         local_total=patched_paths,
     )
     tail: deque[str] = deque(maxlen=40)
+    raw_tail: deque[str] = deque(maxlen=40)
 
     process = subprocess.Popen(
         build_args,
@@ -526,7 +550,10 @@ def run_build(
     )
     assert process.stdout is not None
     for line in process.stdout:
-        tail.append(line.rstrip())
+        raw_tail.append(line.rstrip())
+        diag_line = _log_tail_line(line)
+        if diag_line is not None:
+            tail.append(diag_line)
         # Progress is a nice-to-have: never let an accounting bug stall the
         # stream (which would deadlock the build) or abort the upgrade.
         try:
@@ -535,15 +562,16 @@ def run_build(
             logger.debug("progress tracking error", exc_info=True)
     return_code = process.wait()
 
+    kept = list(tail or raw_tail)
     # Persist only a short tail for diagnostics — not the ~800k-line stream.
     try:
         log_file.parent.mkdir(parents=True, exist_ok=True)
-        log_file.write_text("\n".join(tail) + "\n")
+        log_file.write_text("\n".join(kept) + "\n")
     except OSError:
         logger.debug("could not write upgrade log tail", exc_info=True)
 
     if return_code != 0:
-        logger.error("nix build failed rc=%s; tail=%s", return_code, list(tail))
+        logger.error("nix build failed rc=%s; tail=%s", return_code, kept)
     return return_code
 
 
@@ -895,11 +923,16 @@ def ensure_space(download_bytes: int) -> None:
     raise NoSpaceError(needed, free)
 
 
+def _mentions_no_space(text: str) -> bool:
+    lower = text.lower()
+    return any(phrase in lower for phrase in NO_SPACE_TEXTS)
+
+
 def log_says_no_space(log_file: Path | None = None) -> bool:
     """True when the tail of the nix log reports a full file system."""
     log_file = log_file or UPGRADE_LOG_FILE
     try:
-        return NO_SPACE_TEXT in log_file.read_text()
+        return _mentions_no_space(log_file.read_text())
     except OSError:
         return False
 
@@ -910,7 +943,7 @@ def is_no_space(exc: BaseException) -> bool:
         return True
     if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
         return True
-    return NO_SPACE_TEXT in str(exc)
+    return _mentions_no_space(str(exc))
 
 
 def write_diagnostics(

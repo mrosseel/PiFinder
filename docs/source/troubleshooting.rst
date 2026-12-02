@@ -134,9 +134,9 @@ and the last log lines.  Send it to the PiFinder team when you ask for help.  Th
 three ways to get it:
 
 - **With the SD card in a computer.**  Turn the PiFinder off and put the SD card in a card
-  reader.  The computer shows a drive named **FIRMWARE**.  Open the file
-  **PIFINDER-DIAG.TXT** on it.  This works with no network, also when the PiFinder does not
-  start.  It contains the newest record only.
+  reader.  The computer shows a drive named **FIRMWARE**.  Open **PIFINDER-DIAG.TXT** for the
+  newest record, or the **diagnostics** folder on the same drive for the 5 newest records.
+  This works with no network, also when the PiFinder does not start.
 - **Over the network, also when the software does not start.**  Open the SMB share of the
   PiFinder (see :ref:`connectivity:shared data access`), then the **diagnostics** folder.
   It contains the 5 newest records.

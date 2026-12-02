@@ -1166,7 +1166,43 @@ def test_is_no_space():
     assert nixos_upgrade.is_no_space(
         nixos_upgrade.UpgradeError("cp failed rc=1: No space left on device")
     )
+    assert nixos_upgrade.is_no_space(
+        nixos_upgrade.UpgradeError("SQLite error: database or disk is full")
+    )
     assert not nixos_upgrade.is_no_space(RuntimeError("boom"))
+
+
+@pytest.mark.unit
+def test_run_build_keeps_error_messages_despite_progress_chatter(tmp_path, monkeypatch):
+    """High-frequency internal-json progress and stop events must not evict
+    actual nix error messages from the 40-line log tail."""
+    lines = [
+        '@nix {"action":"msg","level":0,"msg":"error: writing to file: No space left on device"}\n',
+        *[
+            f'@nix {{"action":"result","id":{i},"type":105,"fields":[{i * 100},1000,1,0]}}\n'
+            for i in range(60)
+        ],
+        *[f'@nix {{"action":"stop","id":{i}}}\n' for i in range(60)],
+    ]
+
+    class FakeProc:
+        stdout = iter(lines)
+
+        def wait(self):
+            return 1
+
+    monkeypatch.setattr(nixos_upgrade.subprocess, "Popen", lambda *a, **kw: FakeProc())
+    log_file = tmp_path / "nix.log"
+    rc = nixos_upgrade.run_build(
+        STORE,
+        nixos_upgrade.DownloadEstimate(()),
+        status_file=tmp_path / "status",
+        log_file=log_file,
+    )
+    assert rc == 1
+    text = log_file.read_text()
+    assert "error: writing to file: No space left on device" in text
+    assert nixos_upgrade.log_says_no_space(log_file)
 
 
 def _failing_build(monkeypatch, log_text):

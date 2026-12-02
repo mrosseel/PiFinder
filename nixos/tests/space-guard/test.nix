@@ -46,5 +46,11 @@ in
         machine.succeed(f"test -e {kept}")
         machine.fail("test -e /var/lib/pifinder/delta-work")
         machine.succeed("ls /var/lib/pifinder/diagnostics | grep -- '-space-freed.txt$'")
+
+    with subtest("a second run with nothing to delete writes no duplicate record"):
+        before = machine.succeed("ls /var/lib/pifinder/diagnostics").split()
+        machine.succeed("pifinder-space-guard 999999999999999")
+        after = machine.succeed("ls /var/lib/pifinder/diagnostics").split()
+        assert after == before, (before, after)
   '';
 }

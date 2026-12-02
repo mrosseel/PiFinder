@@ -76,7 +76,7 @@ The interactive rescue environment the **recovery hold** boots into: the update 
 _Avoid_: "safe mode" (nothing about the broken build is run "safely" — recovery either works or falls through), "factory reset" (nothing is wiped).
 
 **Diagnostics record**:
-The one text file that each failure of the device writes through `pifinder-diagnostics`: an update failure, a **trial** rollback, a recovery failure, a **confirmed generation** whose app does not start, a boot counter fallback, and the space guard when it freed space. It holds the event, the generation, the free space, the app state, the error and the end of the journal. It is in `/var/lib/pifinder/diagnostics` (the 5 newest), in `PiFinder_data/diagnostics` on the Samba share, and as `PIFINDER-DIAG.TXT` on the FAT partition (the newest). Recovery mode shows the newest one as "Last fault".
+The one text file that each failure of the device writes through `pifinder-diagnostics`: an update failure, a **trial** rollback, a recovery failure, a **confirmed generation** whose app does not start, a boot counter fallback, and the space guard when it freed space. It holds the event, the generation, the free space, btrfs usage, the app state, the error, kernel warnings/errors, and the end of the journal. It is staged in `/run` and copied independently to `PIFINDER-DIAG.TXT` (newest) and `diagnostics/` (the 5 newest) on the FAT partition, `/var/lib/pifinder/diagnostics` (the 5 newest), and `PiFinder_data/diagnostics` on the Samba share. Recovery mode shows the newest one as "Last fault".
 _Avoid_: "evidence", "crash log", "failure log" (one record type for all failures).
 
 **Generation rollback**:
