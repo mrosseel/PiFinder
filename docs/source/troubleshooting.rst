@@ -125,7 +125,6 @@ At each start, when the card is almost full, the PiFinder deletes the files that
 uses before the software starts.  The start then takes longer.
 
 
-
 Getting the details of a failure
 --------------------------------
 
@@ -365,8 +364,8 @@ Frequently Asked Questions
       |v3_docs|
 
 **Where are my saved observations and images?**
-   On the PiFinder's network share, reachable at ``//pifinder.local/shared`` (connect as
-   guest, no password).  See :ref:`connectivity:shared data access`.
+   On the PiFinder's network share, reachable at ``//pifinder.local/PiFinder_data``
+   (connect as guest, no password).  See :ref:`connectivity:shared data access`.
 
 **Can I connect SkySafari?**
    Yes.  The PiFinder talks to SkySafari and other planetarium apps over WiFi.  See the

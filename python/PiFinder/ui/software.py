@@ -412,7 +412,7 @@ class UISoftware(UIModule):
     # Recovery mode, from the item definition.
     _recovery = False
     # Recovery mode: the newest diagnostics record, in place of the subtitle.
-    _fault_line: Optional[str] = None
+    _last_fault: Optional[str] = None
     # Rollback channel only, with no manifest refresh (recovery, no WiFi).
     _local_only = False
 
@@ -473,7 +473,7 @@ class UISoftware(UIModule):
         self._local_only = False
         self._wifi_mode = self._read_wifi_mode()
         if self._recovery:
-            self._fault_line = _fault_line(diagnostics.newest())
+            self._last_fault = _fault_line(diagnostics.newest())
         if self._recovery and self._wifi_mode != "Client":
             rollback = self._list_rollback_targets()
             if rollback:
@@ -783,7 +783,7 @@ class UISoftware(UIModule):
         )
         ver_scroller.draw((0, y))
         y += 12
-        subtitle = self._fault_line or self._software_subtitle
+        subtitle = self._last_fault or self._software_subtitle
         if subtitle:
             sub_scroller = self._get_scroller(
                 "browse_cur_sub",
