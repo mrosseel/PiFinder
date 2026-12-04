@@ -139,6 +139,19 @@ After a manual move the band shows **TRACKING** and the distance to the object,
 because the object is no longer in the center.
 
 
+SkySafari
+---------
+
+SkySafari 7 and later can control the mount through the PiFinder over INDI.  A GoTo in
+SkySafari moves the mount, and the PiFinder centers the object with its plate solve.
+See :ref:`skysafari:skysafari with a goto mount (indi)`.
+
+The mount itself is not on the network.  An advanced user who wants to control the mount
+directly, for example with KStars/Ekos, can turn on **Settings > Advanced > Mount
+Network**.  The INDI server of the mount then accepts clients on port 7625.  A client
+there moves the mount without the PiFinder, so the PiFinder does not center the object.
+
+
 Troubleshooting
 ---------------
 
