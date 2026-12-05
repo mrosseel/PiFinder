@@ -390,7 +390,7 @@ class UIDataPacks(UIModule):
         y = self.display_class.titlebar_height + 2
         self.draw.text(
             (0, y),
-            _("Free {size}").format(size=format_size(self._state.free)),
+            _("Free: {size}").format(size=format_size(self._state.free)),
             font=self.fonts.base.font,
             fill=self.colors.get(128),
         )
