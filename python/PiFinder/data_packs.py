@@ -185,6 +185,51 @@ class _NarWriter:
             raise OSError(f"not a file, link or folder: {path}")
         self.string(b")")
 
+    def tree(self, node: Any) -> None:
+        """A folder tree that is not on disk: a dict of name to subtree, or
+        the Path of a file. Each file is a regular file that is not
+        executable, as in a shard."""
+        self.string(b"(")
+        self.string(b"type")
+        if isinstance(node, dict):
+            self.string(b"directory")
+            for name in sorted(node, key=os.fsencode):
+                self.string(b"entry")
+                self.string(b"(")
+                self.string(b"name")
+                self.string(os.fsencode(name))
+                self.string(b"node")
+                self.tree(node[name])
+                self.string(b")")
+        else:
+            self.string(b"regular")
+            self.string(b"contents")
+            with open(node, "rb") as handle:
+                self.contents(handle, os.fstat(handle.fileno()).st_size)
+        self.string(b")")
+
+
+def file_tree(files: Dict[PurePosixPath, Path]) -> Dict[str, Any]:
+    """The folder tree of `files`: relative path in the tree to the file on
+    disk."""
+    root: Dict[str, Any] = {}
+    for rel_path, source in files.items():
+        node = root
+        for part in rel_path.parts[:-1]:
+            node = node.setdefault(part, {})
+        node[rel_path.name] = source
+    return root
+
+
+def nar_hash_tree(files: Dict[PurePosixPath, Path]) -> Tuple[str, int]:
+    """The NAR hash and NAR size of a folder that would hold `files`, with
+    the same result as nar_hash on such a folder."""
+    digest = hashlib.sha256()
+    writer = _NarWriter(digest.update)
+    writer.string(b"nix-archive-1")
+    writer.tree(file_tree(files))
+    return "sha256-" + base64.b64encode(digest.digest()).decode(), writer.size
+
 
 def nar_hash(path: Path) -> Tuple[str, int]:
     """The NAR hash of `path` in SRI form ("sha256-..."), and the NAR size.
@@ -209,6 +254,16 @@ STATUS_FILE = Path("/run/pifinder/packs-status.json")
 # One profile per pack. The app reads a pack only through its profile.
 PROFILE_DIR = Path("/nix/var/nix/profiles/packs")
 SERVICE = "pifinder-packs.service"
+# Garbage-collection roots of the shards that a migrated card adopted (ADR
+# 0040). They keep the shards until the pack that refers to them is
+# installed, and the app reads an adopted shard through its root.
+ADOPTED_ROOT_DIR = Path("/nix/var/nix/gcroots/pifinder-packs")
+# Written when the adoption is done. It runs only once.
+ADOPTION_DONE_FILE = Path("/var/lib/pifinder/packs-adopted.json")
+# The folder of the old files that a migrated card keeps, per pack.
+ADOPTION_SOURCES = {
+    "catalog-images": Path("/home/pifinder/PiFinder_data/catalog_images")
+}
 
 # The states in STATUS_FILE. "done" and "total" count bytes, or paths when
 # "unit" is "paths". For NEEDS_SPACE, "total" is the space the pack needs and
@@ -352,3 +407,9 @@ def request_selection(
     except (OSError, subprocess.SubprocessError):
         return False
     return result.returncode == 0
+
+
+def adopted_file(spec: PackSpec, rel_path: PurePosixPath) -> Optional[Path]:
+    """The file `rel_path` of the pack `spec` in an adopted shard, or None."""
+    path = ADOPTED_ROOT_DIR / shard_of(spec, rel_path) / rel_path
+    return path if path.is_file() else None

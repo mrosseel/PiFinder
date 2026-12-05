@@ -59,8 +59,9 @@ in {
       } // lib.optionalAttrs (cfg.deltaUrl != "") {
         Environment = [ "PIFINDER_DELTA_URL=${cfg.deltaUrl}" ];
       };
-      # zstd applies the delta patches.
-      path = with pkgs; [ nix coreutils zstd ];
+      # zstd applies the delta patches. The adoption on a migrated card
+      # runs in sh, with unshare and mount from util-linux.
+      path = with pkgs; [ nix coreutils zstd util-linux bash ];
     };
 
     systemd.timers.pifinder-packs = {

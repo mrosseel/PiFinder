@@ -14,6 +14,9 @@ system:
 A pack that is no longer in the list is retired: its profile stays while a
 kept system generation still lists it, so a rollback still finds it.
 
+On a migrated card, the first run adopts the kept files as shards
+(pack_adoption) before it downloads anything.
+
 The state of each pack goes to data_packs.STATUS_FILE. Standard library
 only, like nixos_upgrade.
 """
@@ -25,6 +28,7 @@ import logging
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
@@ -216,6 +220,38 @@ def delete_paths(paths: Iterable[str]) -> None:
             logger.warning("nix-store --delete %s failed: %s", path, exc)
 
 
+def release_adopted(pack: Pack) -> None:
+    """Remove the roots of the adopted shards of `pack`. An installed pack
+    refers to its shards, and a pack that is off must not keep them."""
+    for shard in pack.shards:
+        (data_packs.ADOPTED_ROOT_DIR / shard.name).unlink(missing_ok=True)
+
+
+def run_adoption() -> None:
+    """Adopt the kept files of a migrated card, once. The adoption writes to
+    /nix/store, so it runs in a private mount namespace in which the store
+    is writable."""
+    if data_packs.ADOPTION_DONE_FILE.exists():
+        return
+    if not any(root.is_dir() for root in data_packs.ADOPTION_SOURCES.values()):
+        return
+    script = (
+        "if mountpoint -q /nix/store; then mount -o remount,rw,bind /nix/store; fi"
+        ' && exec "$0" -m PiFinder.pack_adoption'
+    )
+    try:
+        result = subprocess.run(
+            ["unshare", "--mount", "--propagation", "private", "--"]
+            + ["sh", "-c", script, sys.executable],
+            check=False,
+        )
+    except OSError as exc:
+        logger.warning("cannot start the adoption: %s", exc)
+        return
+    if result.returncode != 0:
+        logger.warning("adoption failed: rc=%s", result.returncode)
+
+
 def set_profile(name: str, store_path: str) -> None:
     data_packs.PROFILE_DIR.mkdir(parents=True, exist_ok=True)
     nixos_upgrade.command(
@@ -347,6 +383,7 @@ def install(pack: Pack, status: Status) -> bool:
         logger.error("%s: cannot set the profile: %s", name, exc)
         status.set(name, data_packs.FAILED, error="cannot set the profile")
         return False
+    release_adopted(pack)
     status.set(name, data_packs.INSTALLED, pack.nar_size, pack.nar_size)
     logger.info("%s: installed %s", name, pack.store_path)
     return True
@@ -363,6 +400,7 @@ def remove(name: str, pack: Optional[Pack], status: Optional[Status]) -> None:
     for target in targets:
         shards += references(target)
     if pack is not None:
+        release_adopted(pack)
         targets.append(pack.store_path)
         shards += [shard.store_path for shard in pack.shards]
     # The packs first: a pack refers to its shards.
@@ -421,6 +459,7 @@ def run_pass(packs: Dict[str, Pack], status: Status) -> None:
 
 
 def run() -> int:
+    run_adoption()
     packs = data_packs.load_pack_list(data_packs.PACK_LIST_FILE)
     status = Status()
     for _ in range(MAX_PASSES):
