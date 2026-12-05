@@ -7,7 +7,7 @@
 # pifinder-packs (python/PiFinder/pack_service.py) makes the profiles in
 # /nix/var/nix/profiles/packs match the list and the selection. Its timer
 # starts it after boot and each hour, so a failed download tries again. The
-# app starts it when the user turns a pack on or off.
+# app starts it when the user downloads or deletes a pack.
 { config, lib, pkgs, pifinderPythonEnv, ... }:
 let
   cfg = config.pifinder;
@@ -73,7 +73,7 @@ in {
     };
 
     # The app restarts the service after it writes a new selection. The
-    # restart also stops a download, so "Off" takes effect at once.
+    # restart also stops a download, so "Delete" takes effect at once.
     security.sudo.extraRules = [{
       users = [ "pifinder" ];
       commands = [{

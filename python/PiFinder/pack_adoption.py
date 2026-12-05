@@ -14,7 +14,7 @@ the store as the shard, so that the card does not download them again:
 
 On any failure the copy is deleted, the originals stay, and the shard
 downloads later. The app reads an adopted shard through its root until the
-pack is installed. When a shard is adopted, the pack is turned on.
+pack is installed. When a shard is adopted, the pack is selected.
 
 pack_service starts this module once, in a private mount namespace in which
 /nix/store is writable. Runs as root. Standard library only.

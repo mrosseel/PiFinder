@@ -34,10 +34,10 @@ Each system build has a small pack list, `/etc/pifinder/packs.json`: for each pa
 
 **One profile per pack**, for example `/nix/var/nix/profiles/packs/catalog-images`. A profile is a garbage-collection root, so Nix keeps the pack and its shards. The app reads a pack only through its profile link, so a switch to a new pack version is atomic for the app.
 
-**A root service, `pifinder-packs`, makes the profiles match the pack list and the selection** in `/var/lib/pifinder/pack-selection.json`. A timer starts it 1 minute after boot and each hour, so a failed download tries again. A device switches to a new system with a reboot, so the first run after boot also follows each system update. The app writes a new selection to `/run/pifinder/pack-selection-request.json` and restarts the service with sudo. The service accepts only the packs of the running system and copies them to the selection file. A restart also stops a download, so "Off" takes effect at once.
+**A root service, `pifinder-packs`, makes the profiles match the pack list and the selection** in `/var/lib/pifinder/pack-selection.json`. A timer starts it 1 minute after boot and each hour, so a failed download tries again. A device switches to a new system with a reboot, so the first run after boot also follows each system update. The app writes a new selection to `/run/pifinder/pack-selection-request.json` and restarts the service with sudo. The service accepts only the packs of the running system and copies them to the selection file. A restart also stops a download, so "Delete" takes effect at once.
 
 - **Install or update:** check the free space, then `nix build <pack> --max-jobs 0`, then `nix-env -p /nix/var/nix/profiles/packs/<name> --set <pack>`. Before the download, the differ fetches patches for shards that changed, from the old shard of the same name. The pack is the target of its own differ session. All shards have the same stem, so the device names the base of each shard. Any failure of the differ falls back to a normal download of that shard.
-- **Off:** remove the profile, then delete the pack and its shards with `nix-store --delete`. No system generation refers to a pack, so the space comes free at once. There is no full garbage collection, because it checks the whole store and deletes other paths too.
+- **Delete:** remove the profile, then delete the pack and its shards with `nix-store --delete`. No system generation refers to a pack, so the space comes free at once. There is no full garbage collection, because it checks the whole store and deletes other paths too.
 - **Retired:** a pack that is no longer in the pack list. The service keeps it while a kept system generation still lists it, so a rollback still works. Then it removes the profile and the space comes free. There is no "deprecated" state until a pack replaces another.
 - **Progress:** the service writes `/run/pifinder/packs-status.json`: for each pack the state, the bytes done, the total bytes and the error. It reads the bytes from `nix build --log-format internal-json`. The states are off, queued, adopting, checking, downloading, installing, installed, needs-space, failed and removing. For needs-space, the total is the space the pack needs.
 
@@ -45,15 +45,15 @@ A pack shows its files only when it is complete: the profile is set after the la
 
 **When a pack downloads:**
 
-- **Lean card:** nothing downloads before the user presses "Get".
-- **Installed pack:** a new version downloads at the first run after the system update, without "Get". A system update is expected on good internet. A failed pack download does not stop the system update, and the old version stays until the new one is complete.
+- **Lean card:** nothing downloads before the user chooses "Download".
+- **Installed pack:** a new version downloads at the first run after the system update, without "Download". A system update is expected on good internet. A failed pack download does not stop the system update, and the old version stays until the new one is complete.
 
 ## The three kinds of cards
 
 | Card | Catalog images |
 |---|---|
 | **Full image** | The packs with `inFullImage` are in the store, with their profiles and the selection set. |
-| **Lean image** | No packs. Each pack waits for "Get". |
+| **Lean image** | No packs. Each pack waits for "Download". |
 | **Migrated card** | The kept images become the pack on the first NixOS boot, without a download (below). |
 
 ## Adoption of the images on a migrated card
@@ -69,7 +69,7 @@ The first run of `pifinder-packs` on a migrated card does the adoption, before i
 5. Make a garbage-collection root for the shard in `/nix/var/nix/gcroots/pifinder-packs`.
 6. Delete the original files of that shard.
 
-On any failure, the service deletes the copy and keeps the originals, and the shard downloads later. When a shard is adopted, the pack is turned on. The pack path, a small tree of links, and the shards that were not adopted then download like an update. Until the pack is installed, the app reads an adopted shard through its root. The roots go when the pack is installed or turned off.
+On any failure, the service deletes the copy and keeps the originals, and the shard downloads later. When a shard is adopted, the pack is selected. The pack path, a small tree of links, and the shards that were not adopted then download like an update. Until the pack is installed, the app reads an adopted shard through its root. The service deletes the roots when the pack is installed or deleted.
 
 A reflink shares the disk blocks with the originals, so adoption uses no extra space. This matters because of the snapshots of `PiFinder_data`, see "Considered options".
 
@@ -77,9 +77,9 @@ A reflink shares the disk blocks with the originals, so adoption uses no extra s
 
 There are no pop-ups in the observing tool, and no web UI for packs for now.
 
-- **Tools > Data packs** is the only place to get a pack. It shows packs only, not daily data. For each pack: the size, the free space and the state: "Get", "37% of 4.0 GB", "Installed", or "Needs <size>" when the pack does not fit.
+- **Tools > Data packs** is the only place to download or delete a pack. It shows packs only, not daily data. For each pack: the size, the free space and the state: "Not installed", "37% of 4.0 GB", "Installed", or "Needs <size>" when the pack does not fit.
 - **No Image screen.** The image view of an object without an image shows "No image" and "Hold ■ then → : Data packs". The marking menu of the object screen has "Packs" in its right slot, which opens Data packs. The slot fits 8 characters. During a download the screen shows "Downloading 37%" in place of these lines.
-- "Off" asks first: "Frees 4.0 GB. Getting it back downloads 4.0 GB." This holds also on a migrated card that adopted its images. The question comes only from the user's own action on this screen.
+- The actions are "Download" and "Delete". "Delete" asks first: "Frees 4.0 GB. To use it again, download 4.0 GB." This holds also on a migrated card that adopted its images. The question comes only from the user's own action on this screen.
 - Both screens read the status file at most once per second.
 - The app reads an image from the pack first, then from an adopted shard, then from the old `PiFinder_data/catalog_images`. So a migrated card shows its images before adoption is done, after adoption and before the pack is installed, and when a shard fails adoption. There is no download per object.
 
@@ -94,7 +94,7 @@ There are no pop-ups in the observing tool, and no web UI for packs for now.
 - **Adoption with `nix-store --add-fixed`, rejected.** It uses only standard Nix commands, but it writes a real copy. The upgrade keeps the last two snapshots of `PiFinder_data`, and they hold the originals, so the card holds 8 GB of images until two more upgrades. On a 16 GB card that can fill the disk.
 - **No adoption, rejected.** A migrated card would download 4 GB that it already has.
 - **Automatic download on a lean card, rejected.** The PiFinder connects mostly through a phone hotspot. NetworkManager marks an Android hotspot as metered, but not every hotspot, so "home WiFi only" cannot be detected reliably.
-- **A download per object from the CDN, rejected.** It needs internet at the telescope, new code in the app, and many requests to the CDN of brickbots. A user at home gets all images with one "Get". `get_images.py` stays a manual tool.
+- **A download per object from the CDN, rejected.** It needs internet at the telescope, new code in the app, and many requests to the CDN of brickbots. A user at home downloads all images with one "Download". `get_images.py` stays a manual tool.
 - **Classes "default", "optional", "required" and "daily", rejected.** After the rules above, the only difference between packs is whether the full image includes them, so one flag is enough.
 - **One shared data profile for all packs, rejected.** Combining packs into one profile needs a Nix build on the Pi. One profile per pack needs only `nix-env --set`.
 - **Daily data on the Data packs screen, rejected for now.** Each source would need its own row. Revisit when satellites and asteroids are on `nixos`.

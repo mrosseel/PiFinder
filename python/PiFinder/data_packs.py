@@ -244,7 +244,7 @@ def nar_hash(path: Path) -> Tuple[str, int]:
 # ---------------------------------------------------------------- device
 # The pack list of the running system (nixos/packs.nix).
 PACK_LIST_FILE = Path("/etc/pifinder/packs.json")
-# The packs that the user turned on. Only the pack service writes it.
+# The packs that the user chose to download. Only the pack service writes it.
 SELECTION_FILE = Path("/var/lib/pifinder/pack-selection.json")
 # A new selection from the app. The pack service checks it and copies it to
 # SELECTION_FILE.
@@ -388,8 +388,9 @@ def request_selection(
     request_file: Path = SELECTION_REQUEST_FILE,
     selection_file: Path = SELECTION_FILE,
 ) -> bool:
-    """Ask the pack service to turn a pack on or off. False when the service
-    cannot be started, for example on a machine without it."""
+    """Ask the pack service to download (on) or delete (off) a pack. False
+    when the service cannot be started, for example on a machine without
+    it."""
     selection = load_selection(selection_file)
     selection.update(load_selection(request_file))
     selection[name] = on
@@ -397,7 +398,7 @@ def request_selection(
         write_json(request_file, selection)
     except OSError:
         return False
-    # A restart also stops a download that runs, so "Off" takes effect at once.
+    # A restart also stops a download that runs, so "Delete" takes effect at once.
     try:
         result = subprocess.run(
             ["sudo", "-n", "systemctl", "restart", "--no-block", SERVICE],

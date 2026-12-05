@@ -55,8 +55,8 @@ IN_PROGRESS = (
 )
 
 # The actions on a pack. The UI shows them through action_label.
-GET = "get"
-OFF = "off"
+DOWNLOAD = "download"
+DELETE = "delete"
 RETRY = "retry"
 CANCEL = "cancel"
 
@@ -69,8 +69,8 @@ def pack_title(name: str) -> str:
 
 def action_label(action: str) -> str:
     labels = {
-        GET: _("Get"),
-        OFF: _("Off"),
+        DOWNLOAD: _("Download"),
+        DELETE: _("Delete"),
         RETRY: _("Retry"),
         CANCEL: _("Cancel"),
     }
@@ -113,15 +113,15 @@ def needs_text(nbytes: int) -> str:
     return _("Needs {size}").format(size=format_size(nbytes))
 
 
-def off_question(nar_size: int) -> str:
-    """The question before "Off" removes an installed pack."""
+def delete_question(nar_size: int) -> str:
+    """The question before "Delete" deletes an installed pack."""
     # A no-break space keeps the number and the unit on one line.
     size = format_size(nar_size).replace(" ", "\u00a0")
-    return _("Frees {size}. Getting it back downloads {size}.").format(size=size)
+    return _("Frees {size}. To use it again, download {size}.").format(size=size)
 
 
 def stop_question() -> str:
-    """The question before "Off" stops a download."""
+    """The question before "Delete" stops a download."""
     return _("Stops the download.")
 
 
@@ -177,11 +177,11 @@ def pack_view(
     if requested is False and (
         installed or state in IN_PROGRESS or state == data_packs.INSTALLED
     ):
-        return PackView(_("Removing"))
+        return PackView(_("Deleting"))
     if requested is True and not installed and state not in IN_PROGRESS:
-        return PackView(_("Starting"), (OFF, CANCEL), stop_question())
+        return PackView(_("Starting"), (DELETE, CANCEL), stop_question())
     if state == data_packs.REMOVING:
-        return PackView(_("Removing"))
+        return PackView(_("Deleting"))
     if entry is not None and state in IN_PROGRESS:
         percent = download_percent(entry)
         if percent is None:
@@ -190,31 +190,31 @@ def pack_view(
             text = _("{percent}% of {size}").format(
                 percent=percent, size=format_size(size)
             )
-        question = off_question(size) if installed else stop_question()
-        return PackView(text, (OFF, CANCEL), question)
+        question = delete_question(size) if installed else stop_question()
+        return PackView(text, (DELETE, CANCEL), question)
     if entry is not None and state == data_packs.NEEDS_SPACE:
         try:
             needed = int(entry.get("total") or 0)
         except (TypeError, ValueError):
             needed = 0
         text = needs_text(needed or size)
-        question = off_question(size) if installed else text
-        return PackView(text, (RETRY, OFF, CANCEL), question)
+        question = delete_question(size) if installed else text
+        return PackView(text, (RETRY, DELETE, CANCEL), question)
     if entry is not None and state == data_packs.FAILED:
         error = str(entry.get("error") or "")
         if error:
             text = _("Failed: {error}").format(error=error_text(error))
         else:
             text = _("Failed")
-        question = off_question(size) if installed else text
-        return PackView(text, (RETRY, OFF, CANCEL), question)
+        question = delete_question(size) if installed else text
+        return PackView(text, (RETRY, DELETE, CANCEL), question)
     if state == data_packs.INSTALLED or installed:
-        return PackView(_("Installed"), (OFF, CANCEL), off_question(size))
+        return PackView(_("Installed"), (DELETE, CANCEL), delete_question(size))
     if selected:
-        return PackView(_("Starting"), (OFF, CANCEL), stop_question())
+        return PackView(_("Starting"), (DELETE, CANCEL), stop_question())
     if free < size:
         return PackView(needs_text(size))
-    return PackView(_("Get"), (GET,))
+    return PackView(_("Not installed"), (DOWNLOAD,))
 
 
 def free_space(paths: Sequence[Path] = FREE_SPACE_PATHS) -> int:
@@ -303,7 +303,7 @@ def read_pack_state() -> PackState:
 
 
 def request_pack(name: str, on: bool) -> bool:
-    """Ask the pack service to turn a pack on or off."""
+    """Ask the pack service to download or delete a pack."""
     return data_packs.request_selection(
         name,
         on,
@@ -315,8 +315,8 @@ def request_pack(name: str, on: bool) -> bool:
 class UIDataPacks(UIModule):
     """
     Tools > Data packs: each pack with its size, the free space and its
-    state. RIGHT on a pack gets it, or opens its actions. Nothing downloads
-    before the user chooses "Get". "Off" first asks.
+    state. RIGHT on a pack downloads it, or opens its actions. Nothing
+    downloads before the user chooses "Download". "Delete" first asks.
 
     Phases:
       list    - the packs
@@ -551,15 +551,17 @@ class UIDataPacks(UIModule):
         if pack is None:
             return
         actions = self._state.view(pack).actions
-        if actions == (GET,):
+        if actions == (DOWNLOAD,):
             self._request(pack.name, True)
         elif actions:
             self._phase = "actions"
             self._action_pack = pack.name
-            # "Off" deletes data: the focus starts on "Cancel", so two
-            # presses of RIGHT do not remove a pack.
+            # "Delete" deletes data: the focus starts on "Cancel", so two
+            # presses of RIGHT do not delete a pack.
             self._action_index = (
-                actions.index(CANCEL) if actions[0] == OFF and CANCEL in actions else 0
+                actions.index(CANCEL)
+                if actions[0] == DELETE and CANCEL in actions
+                else 0
             )
 
     def _choose_action(self) -> None:
@@ -571,9 +573,9 @@ class UIDataPacks(UIModule):
         if not 0 <= self._action_index < len(actions):
             return
         action = actions[self._action_index]
-        if action == OFF:
+        if action == DELETE:
             self._request(pack.name, False)
-        elif action in (GET, RETRY):
+        elif action in (DOWNLOAD, RETRY):
             self._request(pack.name, True)
 
     def key_left(self):

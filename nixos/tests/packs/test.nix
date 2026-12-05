@@ -6,9 +6,9 @@
 #   readable through the profile.
 # - A system with a new pack version updates the pack. The old version stays
 #   while a kept system generation lists it.
-# - "Off" removes the profile and deletes the pack and its shards.
-# - "Off" and "Get" come from the pifinder user, as from the app. Without
-#   the cache, "Get" fails with the error "offline".
+# - "Delete" removes the profile and deletes the pack and its shards.
+# - "Delete" and "Download" come from the pifinder user, as from the app.
+#   Without the cache, "Download" fails with the error "offline".
 #
 # The node "cache" serves two versions of a small test pack with nix-serve.
 # No step needs the internet.
@@ -213,7 +213,7 @@ in
         gens = pi.succeed("ls /nix/var/nix/profiles/packs").split()
         assert "catalog-images-1-link" in gens, gens
 
-    with subtest("Off removes the profile and deletes the pack and its shards"):
+    with subtest("Delete removes the profile and deletes the pack and its shards"):
         request("off")
         wait_state("off")
         pi.fail(f"test -e {PROFILE}")
@@ -222,7 +222,7 @@ in
             assert not valid(path), path
             pi.fail(f"test -e {path}")
 
-    with subtest("without the cache, Get fails with the error offline"):
+    with subtest("without the cache, Download fails with the error offline"):
         cache.shutdown()
         request("on")
         wait_state("failed")

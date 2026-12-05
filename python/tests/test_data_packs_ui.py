@@ -205,13 +205,13 @@ def test_format_size():
     assert ui_packs.format_size(50 * 1024 * 1024) == "50 MB"
 
 
-def test_get():
+def test_not_installed_offers_download():
     view = _view()
-    assert view.state == "Get"
-    assert view.actions == (ui_packs.GET,)
+    assert view.state == "Not installed"
+    assert view.actions == (ui_packs.DOWNLOAD,)
 
 
-def test_needs_space_before_get():
+def test_needs_space_before_download():
     view = _view(free=SIZE - 1)
     assert view.state == "Needs 4.0 GB"
     assert view.actions == ()
@@ -221,7 +221,7 @@ def test_download_progress():
     entry = {"state": data_packs.DOWNLOADING, "done": 37, "total": 100}
     view = _view(entry, selected=True)
     assert view.state == "37% of 4.0 GB"
-    assert view.actions == (ui_packs.OFF, ui_packs.CANCEL)
+    assert view.actions == (ui_packs.DELETE, ui_packs.CANCEL)
     assert view.question == "Stops the download."
 
 
@@ -233,8 +233,8 @@ def test_download_progress_in_paths():
 def test_installed():
     view = _view({"state": data_packs.INSTALLED}, selected=True, installed=True)
     assert view.state == "Installed"
-    assert view.actions == (ui_packs.OFF, ui_packs.CANCEL)
-    assert view.question == ui_packs.off_question(SIZE)
+    assert view.actions == (ui_packs.DELETE, ui_packs.CANCEL)
+    assert view.question == ui_packs.delete_question(SIZE)
 
 
 def test_installed_without_a_status():
@@ -245,41 +245,41 @@ def test_needs_space_from_the_service():
     entry = {"state": data_packs.NEEDS_SPACE, "done": GB, "total": int(4.2 * GB)}
     view = _view(entry, selected=True)
     assert view.state == "Needs 4.2 GB"
-    assert view.actions == (ui_packs.RETRY, ui_packs.OFF, ui_packs.CANCEL)
+    assert view.actions == (ui_packs.RETRY, ui_packs.DELETE, ui_packs.CANCEL)
 
 
 def test_failed():
     entry = {"state": data_packs.FAILED, "done": 0, "total": 0, "error": "offline"}
     view = _view(entry, selected=True)
     assert view.state == "Failed: offline"
-    assert view.actions == (ui_packs.RETRY, ui_packs.OFF, ui_packs.CANCEL)
+    assert view.actions == (ui_packs.RETRY, ui_packs.DELETE, ui_packs.CANCEL)
 
 
-def test_failed_update_of_an_installed_pack_asks_before_off():
+def test_failed_update_of_an_installed_pack_asks_before_delete():
     entry = {"state": data_packs.FAILED, "error": "offline"}
     view = _view(entry, selected=True, installed=True)
-    assert view.question == ui_packs.off_question(SIZE)
+    assert view.question == ui_packs.delete_question(SIZE)
 
 
 def test_requested_on_shows_starting():
     view = _view({"state": data_packs.OFF}, requested=True)
     assert view.state == "Starting"
-    assert view.actions == (ui_packs.OFF, ui_packs.CANCEL)
+    assert view.actions == (ui_packs.DELETE, ui_packs.CANCEL)
 
 
-def test_requested_off_shows_removing():
+def test_requested_delete_shows_deleting():
     view = _view({"state": data_packs.INSTALLED}, selected=True, requested=False)
-    assert view.state == "Removing"
+    assert view.state == "Deleting"
     assert view.actions == ()
 
 
-def test_removing():
-    assert _view({"state": data_packs.REMOVING}, installed=True).state == "Removing"
+def test_state_removing_shows_deleting():
+    assert _view({"state": data_packs.REMOVING}, installed=True).state == "Deleting"
 
 
-def test_off_question():
-    question = ui_packs.off_question(SIZE).replace("\u00a0", " ")
-    assert question == "Frees 4.0 GB. Getting it back downloads 4.0 GB."
+def test_delete_question():
+    question = ui_packs.delete_question(SIZE).replace("\u00a0", " ")
+    assert question == "Frees 4.0 GB. To use it again, download 4.0 GB."
 
 
 def test_pack_title():
