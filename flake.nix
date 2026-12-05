@@ -62,8 +62,19 @@
       ./nixos/services.nix
       ./nixos/python-env.nix
       ./nixos/migration.nix
+      ./nixos/packs.nix
+      packsModule
       headlessModule
     ];
+
+    # The data packs of each system (ADR 0040). inFullImage: the full SD
+    # image has the pack installed.
+    packsModule = {
+      pifinder.packs.catalog-images = {
+        package = dataPacks.catalog-images;
+        inFullImage = true;
+      };
+    };
 
     # Migration profile — minimal bootable system, full config fetched on first boot
     migrationModules = [

@@ -10,10 +10,13 @@ pack has one PackSpec here. A pack overrides only what differs from the
 defaults.
 """
 
+import base64
 import hashlib
+import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import BinaryIO, Callable, Dict, List, Optional, Tuple
 
 TOP_GROUP = "top"
 SHARD_LIMIT = 256 * 1024 * 1024  # the patch window of the differ (ADR 0036)
@@ -110,3 +113,81 @@ def plan_shards(spec: PackSpec, root: Path) -> Dict[str, List[PurePosixPath]]:
             raise ValueError(f"{rel_path} is in no group of {spec.name}")
         plan[name].append(rel_path)
     return plan
+
+
+# ---------------------------------------------------------------- NAR hash
+# The NAR of a path is the serialisation that Nix hashes. The NAR hash of a
+# shard is the hash of its fixed-output derivation, so CI and the adoption
+# on a migrated card compute it here, without Nix.
+
+_NAR_BLOCK = 1 << 20
+
+
+class _NarWriter:
+    def __init__(self, sink: Callable[[bytes], None]):
+        self.sink = sink
+        self.size = 0
+
+    def _write(self, data: bytes) -> None:
+        self.sink(data)
+        self.size += len(data)
+
+    def _pad(self, length: int) -> None:
+        if length % 8:
+            self._write(b"\0" * (8 - length % 8))
+
+    def string(self, data: bytes) -> None:
+        self._write(len(data).to_bytes(8, "little"))
+        self._write(data)
+        self._pad(len(data))
+
+    def contents(self, handle: BinaryIO, length: int) -> None:
+        self._write(length.to_bytes(8, "little"))
+        left = length
+        while left:
+            block = handle.read(min(_NAR_BLOCK, left))
+            if not block:
+                raise OSError(f"file changed while it was read: {handle.name}")
+            self._write(block)
+            left -= len(block)
+        self._pad(length)
+
+    def node(self, path: Path) -> None:
+        info = os.lstat(path)
+        self.string(b"(")
+        self.string(b"type")
+        if stat.S_ISREG(info.st_mode):
+            self.string(b"regular")
+            if info.st_mode & stat.S_IXUSR:
+                self.string(b"executable")
+                self.string(b"")
+            self.string(b"contents")
+            with open(path, "rb") as handle:
+                self.contents(handle, info.st_size)
+        elif stat.S_ISLNK(info.st_mode):
+            self.string(b"symlink")
+            self.string(b"target")
+            self.string(os.fsencode(os.readlink(path)))
+        elif stat.S_ISDIR(info.st_mode):
+            self.string(b"directory")
+            for name in sorted(os.listdir(os.fsencode(path))):
+                self.string(b"entry")
+                self.string(b"(")
+                self.string(b"name")
+                self.string(name)
+                self.string(b"node")
+                self.node(path / os.fsdecode(name))
+                self.string(b")")
+        else:
+            raise OSError(f"not a file, link or folder: {path}")
+        self.string(b")")
+
+
+def nar_hash(path: Path) -> Tuple[str, int]:
+    """The NAR hash of `path` in SRI form ("sha256-..."), and the NAR size.
+    Nix stores the same two values for a valid store path."""
+    digest = hashlib.sha256()
+    writer = _NarWriter(digest.update)
+    writer.string(b"nix-archive-1")
+    writer.node(path)
+    return "sha256-" + base64.b64encode(digest.digest()).decode(), writer.size
