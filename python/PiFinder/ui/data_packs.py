@@ -1,7 +1,7 @@
 #!/usr/bin/python
 # -*- coding:utf-8 -*-
 """
-The data packs in the UI (ADR 0040): the Tools > Data packs screen, and the
+The data packs in the UI (ADR 0040): the Tools > Data packs screens, and the
 text that the No image screen of an object shows.
 
 The pack service owns the packs. The app only reads the pack list, the
@@ -29,7 +29,8 @@ from typing import (
 from PiFinder import data_packs, utils
 from PiFinder.data_packs import Pack
 from PiFinder.ui.base import UIModule
-from PiFinder.ui.ui_utils import TextLayouterScroll, wrap_to_width
+from PiFinder.ui.layout import carousel_layout
+from PiFinder.ui.ui_utils import TextLayouterScroll, draw_text_cached, wrap_to_width
 
 if TYPE_CHECKING:
     # At runtime PiFinder.i18n gettext-installs _ into builtins.
@@ -59,6 +60,16 @@ DOWNLOAD = "download"
 DELETE = "delete"
 RETRY = "retry"
 CANCEL = "cancel"
+
+# The mark in front of a pack in the list.
+MARK_NONE = ""
+MARK_INSTALLED = "installed"
+MARK_BUSY = "busy"
+MARK_PROBLEM = "problem"
+# The glyphs of the marks that UIModule has no name for (codicons in the
+# bundled Nerd Font): a cloud with an arrow down, and a warning sign.
+_BUSY_GLYPH = "\ueac2"
+_PROBLEM_GLYPH = "\uea6c"
 
 
 def pack_title(name: str) -> str:
@@ -147,13 +158,15 @@ def no_image_lines(
 
 @dataclass(frozen=True)
 class PackView:
-    """What the Data packs screen shows for one pack."""
+    """What the Data packs screens show for one pack."""
 
     state: str
-    # The actions that the user can choose. Empty: none.
+    # The actions on the screen of the pack. Empty: none.
     actions: Tuple[str, ...] = ()
-    # The text above the actions when the user opens the pack.
+    # The question before "Delete".
     question: str = ""
+    # The mark in front of the pack in the list.
+    mark: str = MARK_NONE
 
 
 def pack_view(
@@ -177,11 +190,11 @@ def pack_view(
     if requested is False and (
         installed or state in IN_PROGRESS or state == data_packs.INSTALLED
     ):
-        return PackView(_("Deleting"))
+        return PackView(_("Deleting"), mark=MARK_BUSY)
     if requested is True and not installed and state not in IN_PROGRESS:
-        return PackView(_("Starting"), (DELETE, CANCEL), stop_question())
+        return PackView(_("Starting"), (DELETE,), stop_question(), MARK_BUSY)
     if state == data_packs.REMOVING:
-        return PackView(_("Deleting"))
+        return PackView(_("Deleting"), mark=MARK_BUSY)
     if entry is not None and state in IN_PROGRESS:
         percent = download_percent(entry)
         if percent is None:
@@ -191,7 +204,7 @@ def pack_view(
                 percent=percent, size=format_size(size)
             )
         question = delete_question(size) if installed else stop_question()
-        return PackView(text, (DELETE, CANCEL), question)
+        return PackView(text, (DELETE,), question, MARK_BUSY)
     if entry is not None and state == data_packs.NEEDS_SPACE:
         try:
             needed = int(entry.get("total") or 0)
@@ -199,7 +212,7 @@ def pack_view(
             needed = 0
         text = needs_text(needed or size)
         question = delete_question(size) if installed else text
-        return PackView(text, (RETRY, DELETE, CANCEL), question)
+        return PackView(text, (RETRY, DELETE), question, MARK_PROBLEM)
     if entry is not None and state == data_packs.FAILED:
         error = str(entry.get("error") or "")
         if error:
@@ -207,11 +220,13 @@ def pack_view(
         else:
             text = _("Failed")
         question = delete_question(size) if installed else text
-        return PackView(text, (RETRY, DELETE, CANCEL), question)
+        return PackView(text, (RETRY, DELETE), question, MARK_PROBLEM)
     if state == data_packs.INSTALLED or installed:
-        return PackView(_("Installed"), (DELETE, CANCEL), delete_question(size))
+        return PackView(
+            _("Installed"), (DELETE,), delete_question(size), MARK_INSTALLED
+        )
     if selected:
-        return PackView(_("Starting"), (DELETE, CANCEL), stop_question())
+        return PackView(_("Starting"), (DELETE,), stop_question(), MARK_BUSY)
     if free < size:
         return PackView(needs_text(size))
     return PackView(_("Not installed"), (DOWNLOAD,))
@@ -314,13 +329,17 @@ def request_pack(name: str, on: bool) -> bool:
 
 class UIDataPacks(UIModule):
     """
-    Tools > Data packs: each pack with its size, the free space and its
-    state. RIGHT on a pack downloads it, or opens its actions. Nothing
-    downloads before the user chooses "Download". "Delete" first asks.
+    Tools > Data packs: the packs in a list like a menu. A mark in front of a
+    pack shows its state: a check mark when it is installed, a cloud while it
+    downloads or is deleted, and a warning sign when it failed or needs
+    space. RIGHT opens the screen of the pack: its size, the free space, its
+    state and its actions. Nothing downloads before the user chooses
+    "Download". "Delete" first asks.
 
     Phases:
       list    - the packs
-      actions - the question and the actions of one pack
+      pack    - one pack and its actions
+      confirm - the question before "Delete"
     """
 
     __title__ = "DATA PACKS"
@@ -331,8 +350,9 @@ class UIDataPacks(UIModule):
         self._read_at: Optional[float] = None
         self._index = 0
         self._phase = "list"
-        self._action_pack: Optional[str] = None
+        self._pack_name: Optional[str] = None
         self._action_index = 0
+        self._confirm_index = 0
         self._scrollers: Dict[Tuple[str, str], TextLayouterScroll] = {}
 
     def active(self):
@@ -361,6 +381,14 @@ class UIDataPacks(UIModule):
             return None
         return self._state.packs[self._index]
 
+    def _open_pack(self) -> Optional[Pack]:
+        """The pack of the pack and confirm screens. Back to the list when
+        it is no longer in the pack list."""
+        pack = self._pack(self._pack_name)
+        if pack is None:
+            self._phase = "list"
+        return pack
+
     def _request(self, name: str, on: bool) -> None:
         if not request_pack(name, on):
             self.message(_("Request failed"), 2)
@@ -370,8 +398,21 @@ class UIDataPacks(UIModule):
     # Drawing
     # ------------------------------------------------------------------
 
-    def _scroller(self, key: str, text: str, font, color) -> TextLayouterScroll:
-        width = self.fonts.base.line_length - 2
+    def _mark_glyph(self, mark: str) -> str:
+        glyphs = {
+            MARK_INSTALLED: self._CHECKMARK,
+            MARK_BUSY: _BUSY_GLYPH,
+            MARK_PROBLEM: _PROBLEM_GLYPH,
+        }
+        return glyphs.get(mark, "")
+
+    def _scroller(
+        self, key: str, text: str, font, color, width: Optional[int] = None
+    ) -> TextLayouterScroll:
+        """A scrolling line for `text`. `width` is in characters; the
+        default is one base line."""
+        if width is None:
+            width = self.fonts.base.line_length - 2
         scroller = self._scrollers.get((key, text))
         if scroller is None:
             scroller = TextLayouterScroll(
@@ -386,35 +427,46 @@ class UIDataPacks(UIModule):
         )
 
     def _draw_list(self) -> None:
-        row_h = self.fonts.base.height + 1
-        y = self.display_class.titlebar_height + 2
-        self.draw.text(
-            (0, y),
-            _("Free: {size}").format(size=format_size(self._state.free)),
-            font=self.fonts.base.font,
-            fill=self.colors.get(128),
-        )
-        y += row_h + 2
-        self._draw_separator(y)
-        y += 4
-
         if not self._state.packs:
             self.draw.text(
-                (10, y + 10),
+                (10, self.display_class.titlebar_height + 12),
                 _("No data packs"),
                 font=self.fonts.base.font,
                 fill=self.colors.get(128),
             )
             return
-
-        hint_y = self.display_class.resY - row_h
-        pack_h = 3 * row_h + 2
-        visible = max(1, (hint_y - y) // pack_h)
-        first = max(0, self._index - visible + 1)
-        for index in range(first, min(len(self._state.packs), first + visible)):
+        layout = carousel_layout(self.display_class)
+        half = layout.center_index
+        self.draw.rectangle(layout.selection_box, outline=self.colors.get(128), width=1)
+        for slot, row in enumerate(layout.rows):
+            index = self._index - half + slot
+            if not 0 <= index < len(self._state.packs):
+                continue
             pack = self._state.packs[index]
-            view = self._state.view(pack)
-            focused = index == self._index
+            color = self.colors.get(row.brightness)
+            title = pack_title(pack.name)
+            if slot == half:
+                # The focus line scrolls a name that is too long for it.
+                chars = int(
+                    (self.display_class.resX - layout.text_x)
+                    // row.font.font.getlength("M")
+                )
+                self._scroller("row", title, row.font, color, chars).draw(
+                    (layout.text_x, row.y)
+                )
+            else:
+                draw_text_cached(
+                    self.screen, (layout.text_x, row.y), title, row.font.font, color
+                )
+            glyph = self._mark_glyph(self._state.view(pack).mark)
+            if glyph:
+                draw_text_cached(
+                    self.screen, (layout.check_x, row.y), glyph, row.font.font, color
+                )
+
+    def _draw_choices(self, y: int, labels: Sequence[str], focus: int) -> None:
+        for index, label in enumerate(labels):
+            focused = index == focus
             if focused:
                 self.draw.text(
                     (0, y),
@@ -424,58 +476,14 @@ class UIDataPacks(UIModule):
                 )
             self.draw.text(
                 (10, y),
-                pack_title(pack.name),
+                label,
                 font=self.fonts.bold.font if focused else self.fonts.base.font,
                 fill=self.colors.get(255 if focused else 192),
             )
-            self.draw.text(
-                (10, y + row_h),
-                format_size(pack.nar_size),
-                font=self.fonts.base.font,
-                fill=self.colors.get(128),
-            )
-            state_color = self.colors.get(255 if focused else 160)
-            if focused:
-                self._scroller("state", view.state, self.fonts.base, state_color).draw(
-                    (10, y + 2 * row_h)
-                )
-            else:
-                self.draw.text(
-                    (10, y + 2 * row_h),
-                    view.state,
-                    font=self.fonts.base.font,
-                    fill=state_color,
-                )
-            y += pack_h
+            y += self.fonts.bold.height
 
-        focused_pack = self._focused()
-        if focused_pack is not None:
-            actions = [
-                action_label(a)
-                for a in self._state.view(focused_pack).actions
-                if a != CANCEL
-            ]
-            if actions:
-                self.draw.text(
-                    (0, hint_y),
-                    f"{self._RIGHT_ARROW} " + "/".join(actions),
-                    font=self.fonts.base.font,
-                    fill=self.colors.get(192),
-                )
-
-    def _draw_actions(self) -> None:
-        pack = self._pack(self._action_pack)
-        if pack is None:
-            self._phase = "list"
-            self._draw_list()
-            return
-        view = self._state.view(pack)
-        if not view.actions:
-            self._phase = "list"
-            self._draw_list()
-            return
-        self._action_index = min(self._action_index, len(view.actions) - 1)
-
+    def _draw_title(self, pack: Pack) -> int:
+        """Draw the name of the pack. Returns the y below it."""
         y = self.display_class.titlebar_height + 2
         self.draw.text(
             (0, y),
@@ -483,7 +491,54 @@ class UIDataPacks(UIModule):
             font=self.fonts.bold.font,
             fill=self.colors.get(255),
         )
-        y += self.fonts.bold.height + 3
+        return y + self.fonts.bold.height + 3
+
+    def _draw_pack(self) -> None:
+        pack = self._open_pack()
+        if pack is None:
+            self._draw_list()
+            return
+        view = self._state.view(pack)
+        self._action_index = min(self._action_index, max(0, len(view.actions) - 1))
+        y = self._draw_title(pack)
+        row_h = self.fonts.base.height + 1
+        for text in (
+            _("Size: {size}").format(size=format_size(pack.nar_size)),
+            _("Free: {size}").format(size=format_size(self._state.free)),
+        ):
+            self.draw.text(
+                (0, y), text, font=self.fonts.base.font, fill=self.colors.get(128)
+            )
+            y += row_h
+        glyph = self._mark_glyph(view.mark)
+        state_x = 0
+        if glyph:
+            self.draw.text(
+                (0, y), glyph, font=self.fonts.base.font, fill=self.colors.get(255)
+            )
+            state_x = round(self.fonts.base.font.getlength(glyph + " "))
+        self._scroller("state", view.state, self.fonts.base, self.colors.get(255)).draw(
+            (state_x, y)
+        )
+        y += row_h + 2
+        if not view.actions:
+            return
+        self._draw_separator(y)
+        self._draw_choices(
+            y + 4, [action_label(a) for a in view.actions], self._action_index
+        )
+
+    def _draw_confirm(self) -> None:
+        pack = self._open_pack()
+        if pack is None:
+            self._draw_list()
+            return
+        view = self._state.view(pack)
+        if DELETE not in view.actions:
+            self._phase = "pack"
+            self._draw_pack()
+            return
+        y = self._draw_title(pack)
         width = self.display_class.resX - 2
         for line in wrap_to_width(view.question, self.fonts.base.font.getlength, width):
             self.draw.text(
@@ -495,29 +550,19 @@ class UIDataPacks(UIModule):
             y += self.fonts.base.height + 1
         y += 2
         self._draw_separator(y)
-        y += 4
-        for index, action in enumerate(view.actions):
-            focused = index == self._action_index
-            if focused:
-                self.draw.text(
-                    (0, y),
-                    self._RIGHT_ARROW,
-                    font=self.fonts.bold.font,
-                    fill=self.colors.get(255),
-                )
-            self.draw.text(
-                (10, y),
-                action_label(action),
-                font=self.fonts.bold.font if focused else self.fonts.base.font,
-                fill=self.colors.get(255 if focused else 192),
-            )
-            y += self.fonts.bold.height
+        self._draw_choices(
+            y + 4,
+            [action_label(DELETE), action_label(CANCEL)],
+            self._confirm_index,
+        )
 
     def update(self, force=False):
         self._refresh()
         self.clear_screen()
-        if self._phase == "actions":
-            self._draw_actions()
+        if self._phase == "confirm":
+            self._draw_confirm()
+        elif self._phase == "pack":
+            self._draw_pack()
         else:
             self._draw_list()
         return self.screen_update()
@@ -526,60 +571,69 @@ class UIDataPacks(UIModule):
     # Keys
     # ------------------------------------------------------------------
 
-    def _action_count(self) -> int:
-        pack = self._pack(self._action_pack)
-        return len(self._state.view(pack).actions) if pack is not None else 0
+    def _actions(self) -> Tuple[str, ...]:
+        pack = self._pack(self._pack_name)
+        return self._state.view(pack).actions if pack is not None else ()
 
     def key_up(self):
-        if self._phase == "actions":
+        if self._phase == "confirm":
+            self._confirm_index = 0
+        elif self._phase == "pack":
             self._action_index = max(0, self._action_index - 1)
         elif self._index > 0:
             self._index -= 1
 
     def key_down(self):
-        if self._phase == "actions":
-            last = max(0, self._action_count() - 1)
+        if self._phase == "confirm":
+            self._confirm_index = 1
+        elif self._phase == "pack":
+            last = max(0, len(self._actions()) - 1)
             self._action_index = min(last, self._action_index + 1)
         elif self._index < len(self._state.packs) - 1:
             self._index += 1
 
     def key_right(self):
-        if self._phase == "actions":
+        if self._phase == "confirm":
+            self._choose_confirm()
+        elif self._phase == "pack":
             self._choose_action()
-            return
-        pack = self._focused()
-        if pack is None:
-            return
-        actions = self._state.view(pack).actions
-        if actions == (DOWNLOAD,):
-            self._request(pack.name, True)
-        elif actions:
-            self._phase = "actions"
-            self._action_pack = pack.name
-            # "Delete" deletes data: the focus starts on "Cancel", so two
-            # presses of RIGHT do not delete a pack.
-            self._action_index = (
-                actions.index(CANCEL)
-                if actions[0] == DELETE and CANCEL in actions
-                else 0
-            )
+        else:
+            pack = self._focused()
+            if pack is not None:
+                self._phase = "pack"
+                self._pack_name = pack.name
+                self._action_index = 0
 
     def _choose_action(self) -> None:
-        pack = self._pack(self._action_pack)
-        self._phase = "list"
+        pack = self._pack(self._pack_name)
         if pack is None:
+            self._phase = "list"
             return
         actions = self._state.view(pack).actions
         if not 0 <= self._action_index < len(actions):
             return
         action = actions[self._action_index]
         if action == DELETE:
-            self._request(pack.name, False)
+            # "Delete" deletes data: the focus starts on "Cancel", so two
+            # presses of RIGHT do not delete a pack.
+            self._phase = "confirm"
+            self._confirm_index = 1
         elif action in (DOWNLOAD, RETRY):
             self._request(pack.name, True)
+            self._action_index = 0
+
+    def _choose_confirm(self) -> None:
+        pack = self._pack(self._pack_name)
+        self._phase = "pack"
+        if pack is not None and self._confirm_index == 0:
+            self._request(pack.name, False)
+            self._action_index = 0
 
     def key_left(self):
-        if self._phase == "actions":
+        if self._phase == "confirm":
+            self._phase = "pack"
+            return False
+        if self._phase == "pack":
             self._phase = "list"
             return False
         return True

@@ -221,7 +221,7 @@ def test_download_progress():
     entry = {"state": data_packs.DOWNLOADING, "done": 37, "total": 100}
     view = _view(entry, selected=True)
     assert view.state == "37% of 4.0 GB"
-    assert view.actions == (ui_packs.DELETE, ui_packs.CANCEL)
+    assert view.actions == (ui_packs.DELETE,)
     assert view.question == "Stops the download."
 
 
@@ -233,7 +233,7 @@ def test_download_progress_in_paths():
 def test_installed():
     view = _view({"state": data_packs.INSTALLED}, selected=True, installed=True)
     assert view.state == "Installed"
-    assert view.actions == (ui_packs.DELETE, ui_packs.CANCEL)
+    assert view.actions == (ui_packs.DELETE,)
     assert view.question == ui_packs.delete_question(SIZE)
 
 
@@ -245,14 +245,14 @@ def test_needs_space_from_the_service():
     entry = {"state": data_packs.NEEDS_SPACE, "done": GB, "total": int(4.2 * GB)}
     view = _view(entry, selected=True)
     assert view.state == "Needs 4.2 GB"
-    assert view.actions == (ui_packs.RETRY, ui_packs.DELETE, ui_packs.CANCEL)
+    assert view.actions == (ui_packs.RETRY, ui_packs.DELETE)
 
 
 def test_failed():
     entry = {"state": data_packs.FAILED, "done": 0, "total": 0, "error": "offline"}
     view = _view(entry, selected=True)
     assert view.state == "Failed: offline"
-    assert view.actions == (ui_packs.RETRY, ui_packs.DELETE, ui_packs.CANCEL)
+    assert view.actions == (ui_packs.RETRY, ui_packs.DELETE)
 
 
 def test_failed_update_of_an_installed_pack_asks_before_delete():
@@ -264,7 +264,7 @@ def test_failed_update_of_an_installed_pack_asks_before_delete():
 def test_requested_on_shows_starting():
     view = _view({"state": data_packs.OFF}, requested=True)
     assert view.state == "Starting"
-    assert view.actions == (ui_packs.DELETE, ui_packs.CANCEL)
+    assert view.actions == (ui_packs.DELETE,)
 
 
 def test_requested_delete_shows_deleting():
@@ -275,6 +275,35 @@ def test_requested_delete_shows_deleting():
 
 def test_state_removing_shows_deleting():
     assert _view({"state": data_packs.REMOVING}, installed=True).state == "Deleting"
+
+
+@pytest.mark.parametrize(
+    "kwargs, mark",
+    [
+        ({}, ui_packs.MARK_NONE),
+        ({"free": 0}, ui_packs.MARK_NONE),
+        ({"installed": True}, ui_packs.MARK_INSTALLED),
+        (
+            {"entry": {"state": data_packs.DOWNLOADING}, "selected": True},
+            ui_packs.MARK_BUSY,
+        ),
+        ({"requested": True}, ui_packs.MARK_BUSY),
+        (
+            {"entry": {"state": data_packs.REMOVING}, "installed": True},
+            ui_packs.MARK_BUSY,
+        ),
+        (
+            {"entry": {"state": data_packs.FAILED}, "selected": True},
+            ui_packs.MARK_PROBLEM,
+        ),
+        (
+            {"entry": {"state": data_packs.NEEDS_SPACE}, "selected": True},
+            ui_packs.MARK_PROBLEM,
+        ),
+    ],
+)
+def test_mark_in_the_list(kwargs, mark):
+    assert _view(**kwargs).mark == mark
 
 
 def test_delete_question():
@@ -316,3 +345,63 @@ def test_data_packs_screen_has_a_label():
     item = find_menu_by_label("data_packs")
     assert item is not None
     assert item["class"] is ui_packs.UIDataPacks
+
+
+# ------------------------------------------------------------ keys
+
+
+class _Screen(ui_packs.UIDataPacks):
+    """UIDataPacks without a display: only the phases and the requests."""
+
+    def __init__(self, state):  # noqa: D107 - no UIModule setup
+        self._state = state
+        self._read_at = None
+        self._index = 0
+        self._phase = "list"
+        self._pack_name = None
+        self._action_index = 0
+        self._confirm_index = 0
+        self.requests = []
+
+    def _request(self, name, on):
+        self.requests.append((name, on))
+
+
+def _screen(**kwargs):
+    state = ui_packs.PackState(packs=[_pack()], free=SIZE, **kwargs)
+    return _Screen(state)
+
+
+def test_right_opens_the_pack_and_downloads():
+    screen = _screen()
+    screen.key_right()
+    assert screen._phase == "pack"
+    assert screen.requests == []
+    screen.key_right()
+    assert screen.requests == [("catalog-images", True)]
+    assert screen._phase == "pack"
+
+
+def test_delete_asks_and_the_focus_starts_on_cancel():
+    screen = _screen(installed={"catalog-images": True})
+    screen.key_right()
+    screen.key_right()
+    assert screen._phase == "confirm"
+    screen.key_right()
+    assert screen.requests == []
+    assert screen._phase == "pack"
+    screen.key_right()
+    screen.key_up()
+    screen.key_right()
+    assert screen.requests == [("catalog-images", False)]
+
+
+def test_left_goes_back_one_screen():
+    screen = _screen(installed={"catalog-images": True})
+    screen.key_right()
+    screen.key_right()
+    assert screen.key_left() is False
+    assert screen._phase == "pack"
+    assert screen.key_left() is False
+    assert screen._phase == "list"
+    assert screen.key_left() is True
