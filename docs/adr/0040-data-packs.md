@@ -37,7 +37,7 @@ Each system build has a small pack list, `/etc/pifinder/packs.json`: for each pa
 **A root service, `pifinder-packs`, makes the profiles match the pack list and the selection** in `/var/lib/pifinder/pack-selection.json`. It runs when the selection changes, after each system switch, and at boot when the network is up.
 
 - **Install or update:** check the free space, then `nix build <pack> --max-jobs 0`, then `nix-env -p /nix/var/nix/profiles/packs/<name> --set <pack>`. Before the download, the differ fetches patches for shards that changed, from the old shard of the same name. Any failure of the differ falls back to a normal download of that shard.
-- **Off:** remove the profile, then delete the pack and its shards with `nix-store --delete`. No system generation refers to a pack, so the space comes free at once. There is no full garbage collection, because that takes minutes on a Pi and deletes other paths too.
+- **Off:** remove the profile, then delete the pack and its shards with `nix-store --delete`. No system generation refers to a pack, so the space comes free at once. There is no full garbage collection, because it checks the whole store and deletes other paths too.
 - **Retired:** a pack that is no longer in the pack list. The service keeps it while a kept system generation still lists it, so a rollback still works. Then it removes the profile and the space comes free. There is no "deprecated" state until a pack replaces another.
 - **Progress:** the service writes `/run/pifinder/packs-status.json`: for each pack the state, the bytes done, the total bytes and the error. It reads the bytes from `nix build --log-format internal-json`.
 
