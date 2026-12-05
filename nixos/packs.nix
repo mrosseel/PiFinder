@@ -1,0 +1,85 @@
+# Data packs on the device (ADR 0040).
+#
+# The pack list: /etc/pifinder/packs.json names the pack versions that this
+# system was built with. The store paths are written without their string
+# context, so the packs and their shards stay outside the system closure.
+#
+# pifinder-packs (python/PiFinder/pack_service.py) makes the profiles in
+# /nix/var/nix/profiles/packs match the list and the selection. Its timer
+# starts it after boot and each hour, so a failed download tries again. The
+# app starts it when the user downloads or deletes a pack.
+{ config, lib, pkgs, pifinderPythonEnv, ... }:
+let
+  cfg = config.pifinder;
+  storePath = drv: builtins.unsafeDiscardStringContext "${drv}";
+  packEntry = name: pack: {
+    inherit name;
+    inherit (pack) inFullImage;
+    inherit (pack.package) formatVersion bytes narSize;
+    storePath = storePath pack.package;
+    shards = lib.mapAttrsToList (shardName: shard: {
+      name = shardName;
+      storePath = storePath shard;
+      inherit (pack.package.shardInfo.${shardName}) narHash narSize;
+    }) pack.package.shards;
+  };
+  packList = { packs = lib.mapAttrsToList packEntry cfg.packs; };
+in {
+  options.pifinder.packs = lib.mkOption {
+    type = lib.types.attrsOf (lib.types.submodule {
+      options = {
+        package = lib.mkOption {
+          type = lib.types.package;
+          description = "The pack, from nixos/pkgs/data-pack.nix.";
+        };
+        inFullImage = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "The full SD image has this pack installed.";
+        };
+      };
+    });
+    default = { };
+    description = "The data packs that go with this system.";
+  };
+
+  config = {
+    environment.etc."pifinder/packs.json".text = builtins.toJSON packList;
+
+    systemd.services.pifinder-packs = {
+      description = "PiFinder data packs";
+      after = [ "network-online.target" "nix-daemon.socket" ];
+      wants = [ "network-online.target" ];
+      # Recovery mode (ADR 0038) changes nothing on the card.
+      unitConfig.ConditionPathExists = "!/run/pifinder-recovery-mode";
+      serviceConfig = {
+        Type = "oneshot";
+        WorkingDirectory = "/home/pifinder/PiFinder/python";
+        ExecStart = "${pifinderPythonEnv}/bin/python -m PiFinder.pack_service";
+      } // lib.optionalAttrs (cfg.deltaUrl != "") {
+        Environment = [ "PIFINDER_DELTA_URL=${cfg.deltaUrl}" ];
+      };
+      # zstd applies the delta patches. The adoption on a migrated card
+      # runs in sh, with unshare and mount from util-linux.
+      path = with pkgs; [ nix coreutils zstd util-linux bash ];
+    };
+
+    systemd.timers.pifinder-packs = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnBootSec = "1min";
+        OnUnitInactiveSec = "1h";
+      };
+    };
+
+    # The app restarts the service after it writes a new selection. The
+    # restart also stops a download, so "Delete" takes effect at once.
+    security.sudo.extraRules = [{
+      users = [ "pifinder" ];
+      commands = [{
+        command = "/run/current-system/sw/bin/systemctl restart --no-block pifinder-packs.service";
+        options = [ "NOPASSWD" ];
+      }];
+    }];
+  };
+}

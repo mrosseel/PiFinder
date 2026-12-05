@@ -118,7 +118,7 @@ A fixed-output store path that holds part of a data pack, below 256 MiB (the pat
 `/etc/pifinder/packs.json` in each system build: the name, format version, size, store path and `inFullImage` flag of each pack. A rollback brings back the old list.
 
 **Adoption**:
-The one-time step on the first NixOS boot of a migrated card that turns the kept catalog images into shards, by reflink copies, without a download.
+The one-time step in the first run of `pifinder-packs` on a migrated card that turns the kept catalog images into shards, by reflink copies, without a download. Each adopted shard has a root in `/nix/var/nix/gcroots/pifinder-packs` until its pack is installed.
 
 **Full image / lean image**:
-The two SD images. The full image has the packs with `inFullImage` in its store. The lean image has none, and the user gets them in Tools > Data packs.
+The two SD images. The full image has the packs with `inFullImage` in its store, with their profiles and the selection. The lean image has none, and the user gets them in Tools > Data packs.

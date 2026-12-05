@@ -146,6 +146,35 @@ def test_prefetch_offers_no_partial_store_path(monkeypatch):
     assert jobs == [(TARGET, [BASE])]
 
 
+def test_prefetch_uses_given_bases(monkeypatch):
+    # A data pack names the old shard of the same name. The session names no
+    # base system, because the running system is not a base of a pack.
+    monkeypatch.setenv("PIFINDER_DELTA_URL", "http://differ")
+    sessions = []
+    monkeypatch.setattr(
+        delta_updates, "start_session", lambda t, b=None: sessions.append(b) or "s"
+    )
+
+    def _no_index():
+        raise AssertionError("given bases need no search by stem")
+
+    monkeypatch.setattr(delta_updates, "local_store_index", _no_index)
+    monkeypatch.setattr(
+        delta_updates, "valid_paths", lambda paths: set(paths) - {PARTIAL}
+    )
+    jobs = []
+    monkeypatch.setattr(
+        delta_updates,
+        "_stage_all",
+        lambda staged, j, session, caches, progress: jobs.extend(j),
+    )
+    delta_updates.prefetch_deltas(
+        TARGET, (TARGET,), ("https://c",), bases={TARGET: [PARTIAL, BASE]}
+    )
+    assert sessions == [None]
+    assert jobs == [(TARGET, [BASE])]
+
+
 # --------------------------------------------------------------------------
 # Import-stream framing. Byte-exact: this is the nix-store --export wire
 # format, and --import rejects any framing drift.
