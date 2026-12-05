@@ -367,7 +367,11 @@ class _DownloadProgress:
         status_file: Path,
         local_source: str | None = None,
         local_total: int = 0,
+        writer: Callable[[str], None] | None = None,
     ):
+        # writer gets each status line. Without one, the line goes to
+        # status_file.
+        self._writer = writer
         # Copies from local_source (the staged patch cache) are not downloads:
         # they are the "installing" step, counted in paths, not bytes.
         self.local_source = local_source.rstrip("/") if local_source else None
@@ -457,18 +461,24 @@ class _DownloadProgress:
         msg = f"downloading {pct}/{self.total_bytes}"
         if self._label:
             msg += f" {self._label}"
-        write_status(msg, self.status_file)
+        self._emit(msg)
 
     def _write_installing(self, label: str) -> None:
         total = max(self.local_total, self._local_done)
         msg = f"installing {self._local_done}/{total}"
         if label:
             msg += f" {label}"
-        write_status(msg, self.status_file)
+        self._emit(msg)
 
     def _write_paths(self) -> None:
         denom = self.total_paths or self._paths_seen
-        write_status(f"downloading {self._paths_done}/{denom} paths", self.status_file)
+        self._emit(f"downloading {self._paths_done}/{denom} paths")
+
+    def _emit(self, msg: str) -> None:
+        if self._writer is not None:
+            self._writer(msg)
+        else:
+            write_status(msg, self.status_file)
 
 
 def _log_tail_line(line: str) -> str | None:
@@ -500,7 +510,17 @@ def run_build(
     substituter: str | None = None,
     patched_bytes: int = 0,
     patched_paths: int = 0,
+    status_writer: Callable[[str], None] | None = None,
 ) -> int:
+    """Download `store_path` with nix build. Each status line goes to
+    status_writer, or to status_file without one."""
+
+    def emit(msg: str) -> None:
+        if status_writer is not None:
+            status_writer(msg)
+        else:
+            write_status(msg, status_file)
+
     # The patched paths come from the local substituter, not the network.
     total_bytes = (
         max(estimate.total_bytes - patched_bytes, 1) if estimate.total_bytes else 0
@@ -508,11 +528,11 @@ def run_build(
     total_paths = max(estimate.path_count - patched_paths, 0)
     if patched_paths > 0:
         # nix installs the patched paths from the local cache first.
-        write_status(f"installing 0/{patched_paths}", status_file)
+        emit(f"installing 0/{patched_paths}")
     elif total_bytes > 0:
-        write_status(f"downloading 0/{total_bytes}", status_file)
+        emit(f"downloading 0/{total_bytes}")
     else:
-        write_status(f"downloading 0/{total_paths} paths", status_file)
+        emit(f"downloading 0/{total_paths} paths")
 
     # Signatures are checked against the trusted-public-keys in the device's
     # Nix config only. A cache key rotation needs a release that trusts the
@@ -538,6 +558,7 @@ def run_build(
         status_file,
         local_source=substituter,
         local_total=patched_paths,
+        writer=status_writer,
     )
     tail: deque[str] = deque(maxlen=40)
     raw_tail: deque[str] = deque(maxlen=40)

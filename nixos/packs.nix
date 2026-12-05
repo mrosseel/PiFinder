@@ -3,7 +3,12 @@
 # The pack list: /etc/pifinder/packs.json names the pack versions that this
 # system was built with. The store paths are written without their string
 # context, so the packs and their shards stay outside the system closure.
-{ config, lib, ... }:
+#
+# pifinder-packs (python/PiFinder/pack_service.py) makes the profiles in
+# /nix/var/nix/profiles/packs match the list and the selection. Its timer
+# starts it after boot and each hour, so a failed download tries again. The
+# app starts it when the user turns a pack on or off.
+{ config, lib, pkgs, pifinderPythonEnv, ... }:
 let
   cfg = config.pifinder;
   storePath = drv: builtins.unsafeDiscardStringContext "${drv}";
@@ -40,5 +45,40 @@ in {
 
   config = {
     environment.etc."pifinder/packs.json".text = builtins.toJSON packList;
+
+    systemd.services.pifinder-packs = {
+      description = "PiFinder data packs";
+      after = [ "network-online.target" "nix-daemon.socket" ];
+      wants = [ "network-online.target" ];
+      # Recovery mode (ADR 0038) changes nothing on the card.
+      unitConfig.ConditionPathExists = "!/run/pifinder-recovery-mode";
+      serviceConfig = {
+        Type = "oneshot";
+        WorkingDirectory = "/home/pifinder/PiFinder/python";
+        ExecStart = "${pifinderPythonEnv}/bin/python -m PiFinder.pack_service";
+      } // lib.optionalAttrs (cfg.deltaUrl != "") {
+        Environment = [ "PIFINDER_DELTA_URL=${cfg.deltaUrl}" ];
+      };
+      # zstd applies the delta patches.
+      path = with pkgs; [ nix coreutils zstd ];
+    };
+
+    systemd.timers.pifinder-packs = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnBootSec = "1min";
+        OnUnitInactiveSec = "1h";
+      };
+    };
+
+    # The app restarts the service after it writes a new selection. The
+    # restart also stops a download, so "Off" takes effect at once.
+    security.sudo.extraRules = [{
+      users = [ "pifinder" ];
+      commands = [{
+        command = "/run/current-system/sw/bin/systemctl restart --no-block pifinder-packs.service";
+        options = [ "NOPASSWD" ];
+      }];
+    }];
   };
 }

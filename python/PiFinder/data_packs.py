@@ -1,5 +1,6 @@
 """
-The layout of the data packs (ADR 0040).
+The data packs (ADR 0040): their layout, and the files that the pack
+service and the app share on the device.
 
 A pack is a folder tree. Its files fall into groups: a top-level folder is a
 group, and the files at the top level form the group ``top``. Each group is
@@ -12,11 +13,13 @@ defaults.
 
 import base64
 import hashlib
+import json
 import os
 import stat
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import BinaryIO, Callable, Dict, List, Optional, Tuple
+from typing import Any, BinaryIO, Callable, Dict, List, Optional, Tuple
 
 TOP_GROUP = "top"
 SHARD_LIMIT = 256 * 1024 * 1024  # the patch window of the differ (ADR 0036)
@@ -191,3 +194,161 @@ def nar_hash(path: Path) -> Tuple[str, int]:
     writer.string(b"nix-archive-1")
     writer.node(path)
     return "sha256-" + base64.b64encode(digest.digest()).decode(), writer.size
+
+
+# ---------------------------------------------------------------- device
+# The pack list of the running system (nixos/packs.nix).
+PACK_LIST_FILE = Path("/etc/pifinder/packs.json")
+# The packs that the user turned on. Only the pack service writes it.
+SELECTION_FILE = Path("/var/lib/pifinder/pack-selection.json")
+# A new selection from the app. The pack service checks it and copies it to
+# SELECTION_FILE.
+SELECTION_REQUEST_FILE = Path("/run/pifinder/pack-selection-request.json")
+# The state of each pack, from the pack service.
+STATUS_FILE = Path("/run/pifinder/packs-status.json")
+# One profile per pack. The app reads a pack only through its profile.
+PROFILE_DIR = Path("/nix/var/nix/profiles/packs")
+SERVICE = "pifinder-packs.service"
+
+# The states in STATUS_FILE. "done" and "total" count bytes, or paths when
+# "unit" is "paths". For NEEDS_SPACE, "total" is the space the pack needs and
+# "done" the free space.
+OFF = "off"
+QUEUED = "queued"
+ADOPTING = "adopting"
+CHECKING = "checking"
+DOWNLOADING = "downloading"
+INSTALLING = "installing"
+INSTALLED = "installed"
+NEEDS_SPACE = "needs-space"
+FAILED = "failed"
+REMOVING = "removing"
+
+
+@dataclass(frozen=True)
+class Shard:
+    name: str
+    store_path: str
+    nar_hash: str
+    nar_size: int
+
+
+@dataclass(frozen=True)
+class Pack:
+    name: str
+    format_version: int
+    store_path: str
+    bytes: int
+    nar_size: int
+    in_full_image: bool
+    shards: Tuple[Shard, ...]
+
+
+def parse_pack_list(raw: Any) -> Dict[str, Pack]:
+    packs = {}
+    for entry in raw["packs"]:
+        shards = tuple(
+            Shard(
+                name=str(s["name"]),
+                store_path=str(s["storePath"]),
+                nar_hash=str(s["narHash"]),
+                nar_size=int(s["narSize"]),
+            )
+            for s in entry["shards"]
+        )
+        pack = Pack(
+            name=str(entry["name"]),
+            format_version=int(entry["formatVersion"]),
+            store_path=str(entry["storePath"]),
+            bytes=int(entry["bytes"]),
+            nar_size=int(entry["narSize"]),
+            in_full_image=bool(entry["inFullImage"]),
+            shards=shards,
+        )
+        packs[pack.name] = pack
+    return packs
+
+
+def load_pack_list(path: Path = PACK_LIST_FILE) -> Dict[str, Pack]:
+    """The packs of a system. Empty when the list is missing or damaged."""
+    try:
+        return parse_pack_list(json.loads(path.read_text()))
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def _load_json_dict(path: Path) -> Dict[str, Any]:
+    try:
+        raw = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def load_selection(path: Path = SELECTION_FILE) -> Dict[str, bool]:
+    """Pack name to on or off. Entries that are not a boolean are left out."""
+    raw = _load_json_dict(path)
+    return {k: v for k, v in raw.items() if isinstance(v, bool)}
+
+
+def load_status(path: Path = STATUS_FILE) -> Dict[str, Dict[str, Any]]:
+    raw = _load_json_dict(path)
+    return {k: v for k, v in raw.items() if isinstance(v, dict)}
+
+
+def write_json(path: Path, data: Any) -> None:
+    """Replace `path` in one step, so that a reader never sees half a file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+def known_format(name: str, format_version: int) -> bool:
+    """The app reads only a pack format that it knows."""
+    spec = PACKS.get(name)
+    return spec is not None and spec.format_version == format_version
+
+
+def pack_root(
+    name: str,
+    pack_list: Optional[Dict[str, Pack]] = None,
+    profile_dir: Path = PROFILE_DIR,
+) -> Optional[Path]:
+    """The folder of an installed pack, through its profile. None when the
+    pack is not installed or the running system lists a format that this
+    code does not know."""
+    packs = load_pack_list() if pack_list is None else pack_list
+    pack = packs.get(name)
+    if pack is not None and not known_format(name, pack.format_version):
+        return None
+    root = profile_dir / name
+    return root if root.is_dir() else None
+
+
+def request_selection(
+    name: str,
+    on: bool,
+    request_file: Path = SELECTION_REQUEST_FILE,
+    selection_file: Path = SELECTION_FILE,
+) -> bool:
+    """Ask the pack service to turn a pack on or off. False when the service
+    cannot be started, for example on a machine without it."""
+    selection = load_selection(selection_file)
+    selection.update(load_selection(request_file))
+    selection[name] = on
+    try:
+        write_json(request_file, selection)
+    except OSError:
+        return False
+    # A restart also stops a download that runs, so "Off" takes effect at once.
+    try:
+        result = subprocess.run(
+            ["sudo", "-n", "systemctl", "restart", "--no-block", SERVICE],
+            capture_output=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
