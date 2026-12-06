@@ -598,6 +598,7 @@ def prefetch_deltas(
     progress: Optional[Callable[[str, int, int], None]] = None,
     session: Optional[str] = None,
     bases: Optional[dict[str, list[str]]] = None,
+    work_root: Path = WORK_ROOT,
 ) -> StagedCache:
     """Stage patches for the missing paths. Returns the staged cache; the
     caller passes its url to nix build and calls cleanup() afterwards.
@@ -652,7 +653,7 @@ def prefetch_deltas(
             else:
                 no_basis += 1
         if jobs:
-            _stage_all(staged, jobs, session, caches, progress)
+            _stage_all(staged, jobs, session, caches, progress, work_root=work_root)
     except Exception as exc:  # noqa: BLE001 — must never break the upgrade
         logger.warning("delta prefetch aborted: %s", exc)
     if missing:
@@ -674,9 +675,10 @@ def _stage_all(
     session: str,
     caches: tuple[str, ...],
     progress: Optional[Callable[[str, int, int], None]],
+    work_root: Path = WORK_ROOT,
 ) -> None:
     """Ask for a patch for every job, then stage the hits into a new cache."""
-    root = Path(tempfile.mkdtemp(prefix="pifinder-delta.", dir=_work_root()))
+    root = Path(tempfile.mkdtemp(prefix="pifinder-delta.", dir=_work_root(work_root)))
     staged.root = root
     cache = root / "cache"
     (cache / "nar").mkdir(parents=True)

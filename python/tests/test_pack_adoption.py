@@ -197,3 +197,38 @@ def test_adopt_shard_deletes_the_copy_when_the_check_fails(monkeypatch, tmp_path
     assert not Path(shard.store_path).exists()
     assert (tmp_path / "kept/0/M20_POSS.jpg").exists()
     assert not (data_packs.ADOPTED_ROOT_DIR / "catalog-images-0-0").exists()
+
+
+def test_adopt_shard_releases_gc_lock_before_discard_on_failure(monkeypatch, tmp_path):
+    """discard() runs nix-store --delete (exclusive gc.lock), so adopt_shard
+    must release its shared gc.lock before calling discard() on failure."""
+    import fcntl
+
+    monkeypatch.setenv(pack_adoption.COPY_ENV, "1")
+    _write(tmp_path / "kept", {"0/M20_POSS.jpg": b"a1"})
+    files = {PurePosixPath("0/M20_POSS.jpg"): tmp_path / "kept/0/M20_POSS.jpg"}
+    shard = _shard_for(tmp_path, files)
+    monkeypatch.setattr(pack_adoption, "path_valid", lambda path: False)
+
+    def command(args, **_kwargs):
+        rc = 1 if "--verify-path" in args else 0
+        return subprocess.CompletedProcess(args, rc, "", "")
+
+    monkeypatch.setattr(nixos_upgrade, "command", command)
+
+    real_discard = pack_adoption.discard
+    saw_unlocked = []
+
+    def checking_discard(store_path):
+        # An exclusive non-blocking lock only succeeds if gc_shared_lock is released.
+        if pack_adoption.GC_LOCK.exists():
+            with open(pack_adoption.GC_LOCK, "a") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(handle, fcntl.LOCK_UN)
+                saw_unlocked.append(True)
+        real_discard(store_path)
+
+    monkeypatch.setattr(pack_adoption, "discard", checking_discard)
+
+    assert not pack_adoption.adopt_shard(shard, files)
+    assert saw_unlocked == [True]

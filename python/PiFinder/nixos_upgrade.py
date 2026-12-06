@@ -62,6 +62,9 @@ SNAPSHOT_KEEP = 2
 # The one-time btrfs balance after the migration (services.nix). An upgrade
 # stops it; it starts again at the next boot.
 BTRFS_TIDY_UNIT = "pifinder-btrfs-tidy.service"
+# Data pack downloads compete with an OS upgrade for disk space, bandwidth and
+# GC locks (ADR 0040). An upgrade stops it; it runs again after the reboot.
+PACK_SERVICE_UNIT = "pifinder-packs.service"
 
 RELEASE_CACHE = "https://cache.pifinder.io/pifinder-release"
 DEV_CACHE = "https://cache.pifinder.io/pifinder"
@@ -846,6 +849,19 @@ def stop_btrfs_tidy() -> None:
         logger.warning("cannot stop %s: %s", BTRFS_TIDY_UNIT, exc)
 
 
+def stop_pack_service() -> None:
+    """Stop any running data-pack download so it does not compete with an OS
+    upgrade for disk space, bandwidth or nix-store locks."""
+    try:
+        command(
+            ["systemctl", "stop", "--no-ask-password", PACK_SERVICE_UNIT],
+            check=False,
+            timeout=120,
+        )
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        logger.warning("cannot stop %s: %s", PACK_SERVICE_UNIT, exc)
+
+
 def activate_system(store_path: str, default_camera: str) -> None:
     write_status("activating")
     previous_profile: str | None = None
@@ -1116,6 +1132,7 @@ def run_upgrade(ref_file: Path, default_camera: str) -> int:
     try:
         write_status("starting")
         stop_btrfs_tidy()
+        stop_pack_service()
         store_path = ref_file.read_text().strip()
         if not valid_store_path(store_path):
             raise UpgradeError(f"invalid store path: {store_path!r}")
@@ -1146,6 +1163,7 @@ def run_upgrade(ref_file: Path, default_camera: str) -> int:
                 f"patching {step} {done}/{total}"
             ),
             session=session.token if session is not None else None,
+            work_root=delta_updates.WORK_ROOT / "upgrade",
         )
         # The staged patches use space on the card. When the build does not
         # fit next to them, the build downloads the full paths.

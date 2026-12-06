@@ -358,6 +358,7 @@ def install(pack: Pack, status: Status) -> bool:
                 name, data_packs.CHECKING, done, total, unit="paths"
             ),
             bases=bases,
+            work_root=delta_updates.WORK_ROOT / "packs",
         )
         if staged.url and nixos_upgrade.free_bytes() < needed:
             logger.warning("%s: no space for the build next to the patches", name)
@@ -377,6 +378,10 @@ def install(pack: Pack, status: Status) -> bool:
         staged.cleanup()
     if rc != 0:
         if nixos_upgrade.log_says_no_space(PACK_LOG_FILE):
+            # Delete unrooted paths left by the failed download so the card is
+            # not left full; nix-store --delete skips paths held by any profile
+            # or adoption root.
+            delete_paths([pack.store_path, *(s.store_path for s in pack.shards)])
             status.set(name, data_packs.NEEDS_SPACE, nixos_upgrade.free_bytes(), needed)
             return False
         availability = nixos_upgrade.classify_store_path(pack.store_path, pack_caches())
@@ -449,6 +454,34 @@ def apply_request(packs: Dict[str, Pack]) -> bool:
     return True
 
 
+def upgrade_running() -> bool:
+    """True while pifinder-upgrade.service is running (Type=oneshot reports
+    'activating' while downloading/installing)."""
+    try:
+        result = subprocess.run(
+            ["systemctl", "is-active", "pifinder-upgrade.service"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.stdout.strip() in ("activating", "active")
+
+
+def has_pack_files(pack: Pack) -> bool:
+    """True when the pack, any of its shards, or any adoption root is on disk
+    (including after an interrupted download or partial adoption)."""
+    return (
+        Path(pack.store_path).exists()
+        or any(Path(shard.store_path).exists() for shard in pack.shards)
+        or any(
+            (data_packs.ADOPTED_ROOT_DIR / shard.name).exists() for shard in pack.shards
+        )
+    )
+
+
 def run_pass(packs: Dict[str, Pack], status: Status) -> None:
     selection = data_packs.load_selection(data_packs.SELECTION_FILE)
     status.drop_except(packs)
@@ -456,12 +489,12 @@ def run_pass(packs: Dict[str, Pack], status: Status) -> None:
         if selection.get(name):
             if profile_target(name) != pack.store_path:
                 status.set(name, data_packs.QUEUED)
-        elif profile_target(name) is None and not Path(pack.store_path).exists():
+        elif profile_target(name) is None and not has_pack_files(pack):
             status.set(name, data_packs.OFF)
     for name, pack in packs.items():
         if selection.get(name):
             install(pack, status)
-        elif profile_target(name) is not None or Path(pack.store_path).exists():
+        elif profile_target(name) is not None or has_pack_files(pack):
             remove(name, pack, status)
     kept = kept_pack_paths()
     retire(packs, kept)
@@ -470,6 +503,9 @@ def run_pass(packs: Dict[str, Pack], status: Status) -> None:
 
 
 def run() -> int:
+    if upgrade_running():
+        logger.info("OS upgrade is running; deferring pack service")
+        return 0
     run_adoption()
     packs = data_packs.load_pack_list(data_packs.PACK_LIST_FILE)
     status = Status()

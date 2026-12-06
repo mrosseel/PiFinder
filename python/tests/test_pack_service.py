@@ -44,7 +44,11 @@ def _paths(monkeypatch, tmp_path):
     monkeypatch.setattr(
         data_packs, "SELECTION_REQUEST_FILE", tmp_path / "run" / "request.json"
     )
+    monkeypatch.setattr(
+        data_packs, "ADOPTED_ROOT_DIR", tmp_path / "gcroots" / "pifinder-packs"
+    )
     monkeypatch.setattr(pack_service, "SYSTEM_PROFILE_DIR", tmp_path / "profiles")
+    monkeypatch.setattr(pack_service, "upgrade_running", lambda: False)
     (tmp_path / "profiles" / "packs").mkdir(parents=True)
 
 
@@ -305,3 +309,58 @@ def test_pass_turns_off_an_unselected_pack(monkeypatch):
     data_packs.write_json(data_packs.SELECTION_FILE, {"test-pack": True})
     pack_service.run_pass({"test-pack": _pack()}, status)
     assert actions == ["install"]
+
+
+def test_pass_removes_orphaned_shards_from_stopped_download(monkeypatch, tmp_path):
+    """Canceling a download halfway leaves shards in the store without a
+    profile or pack path; run_pass must still call remove() to reclaim them."""
+    partial_shard = tmp_path / "store" / "shard-0-0"
+    partial_shard.mkdir(parents=True)
+    missing_pack = str(tmp_path / "store" / "pack-not-yet-built")
+    pack = _pack(
+        store_path=missing_pack, shards=((str(partial_shard), "test-pack-0-0"),)
+    )
+    removed = []
+    monkeypatch.setattr(
+        pack_service, "remove", lambda name, p, status: removed.append(name)
+    )
+    monkeypatch.setattr(pack_service, "profile_target", lambda name: None)
+    monkeypatch.setattr(pack_service, "kept_pack_paths", lambda: {})
+    monkeypatch.setattr(pack_service, "retire", lambda packs, kept: None)
+    monkeypatch.setattr(pack_service, "prune_generations", lambda name, kept: None)
+    status = pack_service.Status()
+
+    data_packs.write_json(data_packs.SELECTION_FILE, {"test-pack": False})
+    pack_service.run_pass({"test-pack": pack}, status)
+    assert removed == ["test-pack"]
+
+
+def test_nospace_during_build_deletes_unrooted_shards(monkeypatch):
+    deleted = []
+    monkeypatch.setattr(pack_service, "profile_target", lambda name: None)
+    monkeypatch.setattr(
+        pack_service,
+        "missing_estimate",
+        lambda pack: nixos_upgrade.DownloadEstimate((V2, NEW_A, SAME_B), 30),
+    )
+    monkeypatch.setattr(nixos_upgrade, "free_bytes", lambda *_a: 10**12)
+    monkeypatch.setattr(nixos_upgrade, "run_build", lambda *a, **k: 1)
+    monkeypatch.setattr(nixos_upgrade, "log_says_no_space", lambda *_a: True)
+    monkeypatch.setattr(
+        pack_service, "delete_paths", lambda paths: deleted.extend(paths)
+    )
+    status = pack_service.Status()
+
+    assert not pack_service.install(_pack(), status)
+    assert deleted == [V2, NEW_A, SAME_B]
+    assert status.packs["test-pack"]["state"] == data_packs.NEEDS_SPACE
+
+
+def test_run_defers_while_os_upgrade_is_running(monkeypatch):
+    monkeypatch.setattr(pack_service, "upgrade_running", lambda: True)
+    called = []
+    monkeypatch.setattr(pack_service, "run_adoption", lambda: called.append("adopt"))
+    monkeypatch.setattr(pack_service, "run_pass", lambda *_a: called.append("pass"))
+
+    assert pack_service.run() == 0
+    assert called == []

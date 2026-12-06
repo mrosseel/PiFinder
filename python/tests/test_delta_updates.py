@@ -140,7 +140,7 @@ def test_prefetch_offers_no_partial_store_path(monkeypatch):
     monkeypatch.setattr(
         delta_updates,
         "_stage_all",
-        lambda staged, j, session, caches, progress: jobs.extend(j),
+        lambda staged, j, session, caches, progress, **_kw: jobs.extend(j),
     )
     delta_updates.prefetch_deltas(TARGET, (TARGET,), ("https://c",))
     assert jobs == [(TARGET, [BASE])]
@@ -166,7 +166,7 @@ def test_prefetch_uses_given_bases(monkeypatch):
     monkeypatch.setattr(
         delta_updates,
         "_stage_all",
-        lambda staged, j, session, caches, progress: jobs.extend(j),
+        lambda staged, j, session, caches, progress, **_kw: jobs.extend(j),
     )
     delta_updates.prefetch_deltas(
         TARGET, (TARGET,), ("https://c",), bases={TARGET: [PARTIAL, BASE]}
@@ -469,7 +469,7 @@ def test_prefetch_logs_summary(monkeypatch, caplog):
     monkeypatch.setenv("PIFINDER_DELTA_URL", "http://differ")
     monkeypatch.setattr(delta_updates, "start_session", lambda t, b=None: "s")
     monkeypatch.setattr(delta_updates, "local_store_index", lambda: {})
-    monkeypatch.setattr(delta_updates, "_work_root", lambda: None)
+    monkeypatch.setattr(delta_updates, "_work_root", lambda *_a: None)
     with caplog.at_level("INFO", logger="PiFinder.delta_updates"):
         got = delta_updates.prefetch_deltas(TARGET, (TARGET,), ("https://c",))
     assert got.count == 0 and got.url is None
@@ -481,7 +481,7 @@ def test_prefetch_stages_hits_and_reports_progress(tmp_path, monkeypatch):
     monkeypatch.setenv("PIFINDER_DELTA_URL", "http://differ")
     monkeypatch.setattr(delta_updates, "start_session", lambda t, b=None: "s")
     monkeypatch.setattr(delta_updates, "local_store_index", lambda: {"testpkg": [BASE]})
-    monkeypatch.setattr(delta_updates, "_work_root", lambda: str(tmp_path))
+    monkeypatch.setattr(delta_updates, "_work_root", lambda *_a: str(tmp_path))
     monkeypatch.setattr(
         delta_updates,
         "request_delta",
@@ -519,7 +519,7 @@ def test_prefetch_retries_wait_then_gives_up(tmp_path, monkeypatch):
     monkeypatch.setenv("PIFINDER_DELTA_URL", "http://differ")
     monkeypatch.setattr(delta_updates, "start_session", lambda t, b=None: "s")
     monkeypatch.setattr(delta_updates, "local_store_index", lambda: {"testpkg": [BASE]})
-    monkeypatch.setattr(delta_updates, "_work_root", lambda: str(tmp_path))
+    monkeypatch.setattr(delta_updates, "_work_root", lambda *_a: str(tmp_path))
     monkeypatch.setattr(delta_updates, "RETRY_WAIT", 0)
     calls = []
     monkeypatch.setattr(
@@ -538,7 +538,7 @@ def test_prefetch_one_crashing_path_does_not_stop_the_rest(tmp_path, monkeypatch
     monkeypatch.setenv("PIFINDER_DELTA_URL", "http://differ")
     monkeypatch.setattr(delta_updates, "start_session", lambda t, b=None: "s")
     monkeypatch.setattr(delta_updates, "local_store_index", lambda: {"testpkg": [BASE]})
-    monkeypatch.setattr(delta_updates, "_work_root", lambda: str(tmp_path))
+    monkeypatch.setattr(delta_updates, "_work_root", lambda *_a: str(tmp_path))
     monkeypatch.setattr(
         delta_updates, "request_delta", lambda t, b, s: ("hit", {"basis": [BASE]})
     )
@@ -579,7 +579,7 @@ def test_prefetch_waits_once_per_round_for_all_paths(tmp_path, monkeypatch):
     monkeypatch.setenv("PIFINDER_DELTA_URL", "http://differ")
     monkeypatch.setattr(delta_updates, "start_session", lambda t, b=None: "s")
     monkeypatch.setattr(delta_updates, "local_store_index", lambda: {"testpkg": [BASE]})
-    monkeypatch.setattr(delta_updates, "_work_root", lambda: str(tmp_path))
+    monkeypatch.setattr(delta_updates, "_work_root", lambda *_a: str(tmp_path))
     sleeps = []
     monkeypatch.setattr(delta_updates.time, "sleep", sleeps.append)
     monkeypatch.setattr(delta_updates, "request_delta", lambda t, b, s: ("wait", {}))
@@ -602,7 +602,7 @@ def test_prefetch_asks_again_only_for_paths_not_ready(tmp_path, monkeypatch):
     monkeypatch.setenv("PIFINDER_DELTA_URL", "http://differ")
     monkeypatch.setattr(delta_updates, "start_session", lambda t, b=None: "s")
     monkeypatch.setattr(delta_updates, "local_store_index", lambda: {"testpkg": [BASE]})
-    monkeypatch.setattr(delta_updates, "_work_root", lambda: str(tmp_path))
+    monkeypatch.setattr(delta_updates, "_work_root", lambda *_a: str(tmp_path))
     monkeypatch.setattr(delta_updates, "RETRY_WAIT", 0)
     calls = []
 
@@ -671,7 +671,7 @@ def _stream_setup(tmp_path, monkeypatch, lines, ended=True):
     monkeypatch.setenv("PIFINDER_DELTA_URL", "http://differ")
     monkeypatch.setattr(delta_updates, "start_session", lambda t, b=None: "s")
     monkeypatch.setattr(delta_updates, "local_store_index", lambda: {"testpkg": [BASE]})
-    monkeypatch.setattr(delta_updates, "_work_root", lambda: str(tmp_path))
+    monkeypatch.setattr(delta_updates, "_work_root", lambda *_a: str(tmp_path))
     monkeypatch.setattr(delta_updates, "RETRY_WAIT", 0)
 
     def _stream(jobs, session, on_line):

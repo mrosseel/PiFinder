@@ -5,9 +5,11 @@
 # context, so the packs and their shards stay outside the system closure.
 #
 # pifinder-packs (python/PiFinder/pack_service.py) makes the profiles in
-# /nix/var/nix/profiles/packs match the list and the selection. Its timer
-# starts it after boot and each hour, so a failed download tries again. The
-# app starts it when the user downloads or deletes a pack.
+# /nix/var/nix/profiles/packs match the list and the selection. It runs once
+# at boot (after the boot watchdog, so cold start and trial confirmation are
+# not slowed by adoption or downloads), when NetworkManager brings a client
+# link up with pending pack work, and when the app restarts it after a user
+# downloads, retries or deletes a pack.
 #
 # The pack cache: CI uploads the packs and their shards to a public S3
 # bucket, a plain binary cache signed with its own key. The device downloads
@@ -82,29 +84,53 @@ in {
 
     systemd.services.pifinder-packs = {
       description = "PiFinder data packs";
-      after = [ "network-online.target" "nix-daemon.socket" ];
-      wants = [ "network-online.target" ];
+      # multi-user.target in after: pifinder-watchdog runs after
+      # multi-user.target, so naming both avoids an ordering cycle (services.nix).
+      # Running after the watchdog keeps cold boot and trial confirmation fast.
+      wantedBy = [ "multi-user.target" ];
+      after = [ "multi-user.target" "pifinder-watchdog.service" "nix-daemon.socket" ];
       # Recovery mode (ADR 0038) changes nothing on the card.
       unitConfig.ConditionPathExists = "!/run/pifinder-recovery-mode";
       serviceConfig = {
-        Type = "oneshot";
+        # simple: a 4 GB download must not block boot or systemctl transactions.
+        Type = "simple";
         WorkingDirectory = "/home/pifinder/PiFinder/python";
         ExecStart = "${pifinderPythonEnv}/bin/python -m PiFinder.pack_service";
       } // lib.optionalAttrs (serviceEnv != [ ]) {
         Environment = serviceEnv;
       };
       # zstd applies the delta patches. The adoption on a migrated card
-      # runs in sh, with unshare and mount from util-linux.
-      path = with pkgs; [ nix coreutils zstd util-linux bash ];
+      # runs in sh, with unshare and mount from util-linux. systemd lets the
+      # service check whether pifinder-upgrade.service is running.
+      path = with pkgs; [ nix coreutils zstd util-linux bash systemd ];
     };
 
-    systemd.timers.pifinder-packs = {
-      wantedBy = [ "timers.target" ];
-      timerConfig = {
-        OnBootSec = "1min";
-        OnUnitInactiveSec = "1h";
-      };
-    };
+    # Retry pending data packs as soon as a client network comes up (e.g.
+    # returning home after an offline field session), without polling on a
+    # periodic timer during observing nights.
+    networking.networkmanager.dispatcherScripts = [
+      {
+        source = pkgs.writeText "90-pifinder-packs" ''
+          #!/bin/sh
+          [ "$2" = "up" ] || exit 0
+          [ "''${CONNECTION_ID:-}" = "PiFinderAP" ] && exit 0
+          [ -e /run/pifinder-recovery-mode ] && exit 0
+          SEL=/var/lib/pifinder/pack-selection.json
+          [ -f "$SEL" ] && ${pkgs.gnugrep}/bin/grep -q ': *true' "$SEL" || exit 0
+          UPG_STATE=$(${pkgs.systemd}/bin/systemctl is-active pifinder-upgrade.service 2>/dev/null || true)
+          if [ "$UPG_STATE" = "activating" ] || [ "$UPG_STATE" = "active" ]; then
+            exit 0
+          fi
+          STATUS=/run/pifinder/packs-status.json
+          if [ -f "$STATUS" ] \
+            && ! ${pkgs.gnugrep}/bin/grep -Eq '"state": *"(queued|adopting|checking|downloading|installing|failed|needs-space)"' "$STATUS"; then
+            exit 0
+          fi
+          ${pkgs.systemd}/bin/systemctl start --no-block pifinder-packs.service || true
+        '';
+        type = "basic";
+      }
+    ];
 
     # The app restarts the service after it writes a new selection. The
     # restart also stops a download, so "Delete" takes effect at once.

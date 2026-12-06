@@ -181,27 +181,30 @@ def adopt_shard(shard: Shard, files: Dict[PurePosixPath, Path]) -> bool:
         if found != (shard.nar_hash, shard.nar_size):
             logger.info("%s: the kept files differ from the shard", shard.name)
             return False
-        with gc_shared_lock():
-            try:
-                discard(shard.store_path)
+        discard(shard.store_path)
+        try:
+            with gc_shared_lock():
                 copy_shard(files, Path(shard.store_path))
                 register(shard)
                 if not verified(shard.store_path):
                     raise nixos_upgrade.UpgradeError("nix-store --verify-path failed")
                 add_root(shard)
-            except (
-                OSError,
-                nixos_upgrade.UpgradeError,
-                subprocess.SubprocessError,
-            ) as exc:
-                logger.warning("%s: cannot adopt the kept files: %s", shard.name, exc)
-                try:
-                    discard(shard.store_path)
-                except (OSError, subprocess.SubprocessError) as discard_exc:
-                    logger.warning(
-                        "%s: cannot delete the copy: %s", shard.name, discard_exc
-                    )
-                return False
+        except (
+            OSError,
+            nixos_upgrade.UpgradeError,
+            subprocess.SubprocessError,
+        ) as exc:
+            # gc_shared_lock is already released here, so discard() can run
+            # nix-store --delete (which takes an exclusive lock on gc.lock)
+            # without self-deadlocking.
+            logger.warning("%s: cannot adopt the kept files: %s", shard.name, exc)
+            try:
+                discard(shard.store_path)
+            except (OSError, subprocess.SubprocessError) as discard_exc:
+                logger.warning(
+                    "%s: cannot delete the copy: %s", shard.name, discard_exc
+                )
+            return False
     for source in files.values():
         source.unlink(missing_ok=True)
     return True

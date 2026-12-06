@@ -95,7 +95,7 @@ in
       # reflink from /home. A PiFinder has both on one btrfs file system.
       systemd.services.pifinder-packs.environment.PIFINDER_ADOPT_COPY = "1";
       # The test starts the service itself.
-      systemd.timers.pifinder-packs.enable = false;
+      systemd.services.pifinder-packs.wantedBy = lib.mkForce [ ];
       # The test cache is the pack cache. Its URL also goes to the service,
       # which asks it for the narinfos of the packs.
       pifinder.packCache = { url = "http://cache:5000"; inherit publicKey; };
@@ -144,6 +144,13 @@ in
     def valid(path):
         return pi.execute(f"nix-store --check-validity {path}")[0] == 0
 
+    def run_service():
+        pi.succeed("systemctl start pifinder-packs.service")
+        pi.wait_until_succeeds(
+            "test \"$(systemctl is-active pifinder-packs.service || true)\" = inactive",
+            timeout=60,
+        )
+
     def wait_state(state):
         try:
             pi.wait_until_succeeds(
@@ -171,7 +178,8 @@ in
             "systemctl show pifinder-packs -p Environment"
             " | grep -q PIFINDER_PACK_CACHE=http://cache:5000"
         )
-        pi.succeed("systemctl start pifinder-packs.service")
+        pi.fail("systemctl list-unit-files pifinder-packs.timer | grep -q pifinder-packs.timer")
+        run_service()
         assert status()["state"] == "off", status()
 
     with subtest("a migrated card adopts its kept images, then downloads the rest"):
@@ -183,7 +191,7 @@ in
             " && printf a1 > M20_POSS.jpg && printf bX > M10_POSS.jpg"
             " && printf s > M20_SDSS.jpg'"
         )
-        pi.succeed("systemctl start pifinder-packs.service")
+        run_service()
         wait_state("installed")
         assert pi.succeed(f"readlink -f {PROFILE}").strip() == V1
         assert pi.succeed(f"cat {PROFILE}/0/M20_POSS.jpg") == "a1"
@@ -212,7 +220,7 @@ in
         # the system before the update is kept.
         pi.succeed("nix-env -p /nix/var/nix/profiles/system --set $(readlink -f /run/booted-system)")
         pi.succeed("/run/current-system/specialisation/v2/bin/switch-to-configuration test")
-        pi.succeed("systemctl start pifinder-packs.service")
+        run_service()
         wait_state("installed")
         assert pi.succeed(f"readlink -f {PROFILE}").strip() == V2
         assert pi.succeed(f"cat {PROFILE}/0/M20_POSS.jpg") == "a2"
