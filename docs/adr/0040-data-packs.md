@@ -77,7 +77,7 @@ A reflink shares the disk blocks with the originals, so adoption uses no extra s
 
 There are no pop-ups in the observing tool, and no web UI for packs for now.
 
-- **Tools > Data packs** is the only place to download or delete a pack. It shows packs only, not daily data. The packs are in a list like a menu. A mark in front of a pack shows its state: a check mark when it is installed, a cloud while it downloads or is deleted, a warning sign when it failed or needs space, and no mark when it is not installed.
+- **Tools > Data packs** is the only place to download or delete a pack. It shows packs only, not daily data. The packs are in a list like a menu. A check mark in front of a pack shows that it is installed. An hourglass shows that it downloads or is deleted. Other states have no mark, and the screen of the pack shows them.
 - **The screen of a pack** opens with RIGHT. It shows the size, the free space and the state: "Not installed", "37% of 4.0 GB", "Installed", "Failed: offline", or "Needs <size>" when the pack does not fit. Below are the actions that apply: "Download", "Retry" or "Delete".
 - **No Image screen.** The image view of an object without an image shows "No image" and "Hold ■ then → : Data packs". The marking menu of the object screen has "Packs" in its right slot, which opens Data packs. The slot fits 8 characters. During a download the screen shows "Downloading 37%" in place of these lines.
 - "Delete" asks first: "Frees 4.0 GB. To use it again, download 4.0 GB." The focus starts on "Cancel". This holds also on a migrated card that adopted its images. The question comes only from the user's own action on this screen.

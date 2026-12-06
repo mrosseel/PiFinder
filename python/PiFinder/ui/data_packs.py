@@ -65,11 +65,8 @@ CANCEL = "cancel"
 MARK_NONE = ""
 MARK_INSTALLED = "installed"
 MARK_BUSY = "busy"
-MARK_PROBLEM = "problem"
-# The glyphs of the marks that UIModule has no name for (codicons in the
-# bundled Nerd Font): a cloud with an arrow down, and a warning sign.
-_BUSY_GLYPH = "\ueac2"
-_PROBLEM_GLYPH = "\uea6c"
+# The hourglass of the busy mark (Font Awesome in the bundled Nerd Font).
+_BUSY_GLYPH = "\uf252"
 
 
 def pack_title(name: str) -> str:
@@ -212,7 +209,7 @@ def pack_view(
             needed = 0
         text = needs_text(needed or size)
         question = delete_question(size) if installed else text
-        return PackView(text, (RETRY, DELETE), question, MARK_PROBLEM)
+        return PackView(text, (RETRY, DELETE), question)
     if entry is not None and state == data_packs.FAILED:
         error = str(entry.get("error") or "")
         if error:
@@ -220,7 +217,7 @@ def pack_view(
         else:
             text = _("Failed")
         question = delete_question(size) if installed else text
-        return PackView(text, (RETRY, DELETE), question, MARK_PROBLEM)
+        return PackView(text, (RETRY, DELETE), question)
     if state == data_packs.INSTALLED or installed:
         return PackView(
             _("Installed"), (DELETE,), delete_question(size), MARK_INSTALLED
@@ -329,11 +326,10 @@ def request_pack(name: str, on: bool) -> bool:
 
 class UIDataPacks(UIModule):
     """
-    Tools > Data packs: the packs in a list like a menu. A mark in front of a
-    pack shows its state: a check mark when it is installed, a cloud while it
-    downloads or is deleted, and a warning sign when it failed or needs
-    space. RIGHT opens the screen of the pack: its size, the free space, its
-    state and its actions. Nothing downloads before the user chooses
+    Tools > Data packs: the packs in a list like a menu. A check mark in front
+    of a pack shows that it is installed, and an hourglass shows that it
+    downloads or is deleted. Other states have no mark. RIGHT opens the
+    screen of the pack: its size, the free space, its state and its actions. Nothing downloads before the user chooses
     "Download". "Delete" first asks.
 
     Phases:
@@ -402,7 +398,6 @@ class UIDataPacks(UIModule):
         glyphs = {
             MARK_INSTALLED: self._CHECKMARK,
             MARK_BUSY: _BUSY_GLYPH,
-            MARK_PROBLEM: _PROBLEM_GLYPH,
         }
         return glyphs.get(mark, "")
 

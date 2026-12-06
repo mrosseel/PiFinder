@@ -294,11 +294,11 @@ def test_state_removing_shows_deleting():
         ),
         (
             {"entry": {"state": data_packs.FAILED}, "selected": True},
-            ui_packs.MARK_PROBLEM,
+            ui_packs.MARK_NONE,
         ),
         (
             {"entry": {"state": data_packs.NEEDS_SPACE}, "selected": True},
-            ui_packs.MARK_PROBLEM,
+            ui_packs.MARK_NONE,
         ),
     ],
 )
