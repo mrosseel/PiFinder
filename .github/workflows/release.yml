@@ -98,9 +98,18 @@ jobs:
           fi
           echo "store_path=$STORE_PATH" >> "$GITHUB_OUTPUT"
 
-      # Data packs go to the retained cache also for a beta (ADR 0040).
-      - name: Push data packs to Attic
-        run: .github/scripts/push_packs.sh pifinder-release
+      # Data packs go to the pack cache, a public S3 bucket (ADR 0040).
+      - name: Upload data packs to the pack cache
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.PACKS_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.PACKS_AWS_SECRET_ACCESS_KEY }}
+          PACKS_SIGNING_KEY: ${{ secrets.PACKS_SIGNING_KEY }}
+        run: |
+          if [ -n "$PACKS_SIGNING_KEY" ] && [ -n "$AWS_ACCESS_KEY_ID" ]; then
+            .github/scripts/push_packs.sh
+          else
+            echo "::warning::No pack cache secrets: the data packs are not uploaded"
+          fi
 
       # Lean image: the system and an empty PiFinder_data.
       - name: Build SD image
@@ -196,9 +205,18 @@ jobs:
           fi
           echo "store_path=$STORE_PATH" >> "$GITHUB_OUTPUT"
 
-      # Data packs go to the retained cache also for a beta (ADR 0040).
-      - name: Push data packs to Attic
-        run: .github/scripts/push_packs.sh pifinder-release
+      # Data packs go to the pack cache, a public S3 bucket (ADR 0040).
+      - name: Upload data packs to the pack cache
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.PACKS_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.PACKS_AWS_SECRET_ACCESS_KEY }}
+          PACKS_SIGNING_KEY: ${{ secrets.PACKS_SIGNING_KEY }}
+        run: |
+          if [ -n "$PACKS_SIGNING_KEY" ] && [ -n "$AWS_ACCESS_KEY_ID" ]; then
+            .github/scripts/push_packs.sh
+          else
+            echo "::warning::No pack cache secrets: the data packs are not uploaded"
+          fi
 
       # Lean image: the system and an empty PiFinder_data.
       - name: Build SD image

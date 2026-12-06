@@ -96,7 +96,11 @@ in
       systemd.services.pifinder-packs.environment.PIFINDER_ADOPT_COPY = "1";
       # The test starts the service itself.
       systemd.timers.pifinder-packs.enable = false;
+      # The test cache is the pack cache. Its URL also goes to the service,
+      # which asks it for the narinfos of the packs.
+      pifinder.packCache = { url = "http://cache:5000"; inherit publicKey; };
       nix.settings = {
+        # Only the test cache: the VM has no internet.
         substituters = lib.mkForce [ "http://cache:5000" ];
         trusted-public-keys = lib.mkForce [ publicKey ];
         experimental-features = [ "nix-command" ];
@@ -163,6 +167,10 @@ in
         assert listed["storePath"] == V1, listed
         assert [s["name"] for s in listed["shards"]] == ["catalog-images-0-0", "catalog-images-0-2"]
         assert not valid(V1)
+        pi.succeed(
+            "systemctl show pifinder-packs -p Environment"
+            " | grep -q PIFINDER_PACK_CACHE=http://cache:5000"
+        )
         pi.succeed("systemctl start pifinder-packs.service")
         assert status()["state"] == "off", status()
 

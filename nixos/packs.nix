@@ -8,6 +8,11 @@
 # /nix/var/nix/profiles/packs match the list and the selection. Its timer
 # starts it after boot and each hour, so a failed download tries again. The
 # app starts it when the user downloads or deletes a pack.
+#
+# The pack cache: CI uploads the packs and their shards to a public S3
+# bucket, a plain binary cache signed with its own key. The device downloads
+# the packs from there, so no pack data goes through cache.pifinder.io. The
+# differ reads the same bucket to patch a changed shard.
 { config, lib, pkgs, pifinderPythonEnv, ... }:
 let
   cfg = config.pifinder;
@@ -24,6 +29,10 @@ let
     }) pack.package.shards;
   };
   packList = { packs = lib.mapAttrsToList packEntry cfg.packs; };
+  packCacheOn = cfg.packCache.publicKey != "";
+  serviceEnv =
+    lib.optional (cfg.deltaUrl != "") "PIFINDER_DELTA_URL=${cfg.deltaUrl}"
+    ++ lib.optional packCacheOn "PIFINDER_PACK_CACHE=${cfg.packCache.url}";
 in {
   options.pifinder.packs = lib.mkOption {
     type = lib.types.attrsOf (lib.types.submodule {
@@ -43,8 +52,33 @@ in {
     description = "The data packs that go with this system.";
   };
 
+  options.pifinder.packCache = {
+    url = lib.mkOption {
+      type = lib.types.str;
+      # The same bucket as .github/scripts/push_packs.sh.
+      default = "https://pifinder-packs.s3.us-west-1.amazonaws.com";
+      description = "The plain binary cache with the data packs.";
+    };
+    publicKey = lib.mkOption {
+      type = lib.types.str;
+      default = "";
+      description = ''
+        The key that signs the pack cache, "pifinder-packs-1:<base64>".
+        Empty: the device does not use the pack cache. Never set a
+        placeholder: an invalid key stops every nix command.
+      '';
+    };
+  };
+
   config = {
     environment.etc."pifinder/packs.json".text = builtins.toJSON packList;
+
+    # Last in the order: only a pack path is in this cache, so a system
+    # update asks it only for paths that the other caches do not have.
+    nix.settings = lib.mkIf packCacheOn {
+      substituters = [ "${cfg.packCache.url}?priority=60" ];
+      trusted-public-keys = [ cfg.packCache.publicKey ];
+    };
 
     systemd.services.pifinder-packs = {
       description = "PiFinder data packs";
@@ -56,8 +90,8 @@ in {
         Type = "oneshot";
         WorkingDirectory = "/home/pifinder/PiFinder/python";
         ExecStart = "${pifinderPythonEnv}/bin/python -m PiFinder.pack_service";
-      } // lib.optionalAttrs (cfg.deltaUrl != "") {
-        Environment = [ "PIFINDER_DELTA_URL=${cfg.deltaUrl}" ];
+      } // lib.optionalAttrs (serviceEnv != [ ]) {
+        Environment = serviceEnv;
       };
       # zstd applies the delta patches. The adoption on a migrated card
       # runs in sh, with unshare and mount from util-linux.

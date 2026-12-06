@@ -39,6 +39,10 @@ logger = logging.getLogger("PiFinder.pack_service")
 
 SYSTEM_PROFILE_DIR = Path("/nix/var/nix/profiles")
 PACK_LOG_FILE = Path("/run/pifinder/packs-nix.log")
+# The pack cache: the public S3 bucket with the packs and their shards. The
+# NixOS module sets it (nixos/packs.nix). Empty: the packs are only in the
+# Attic caches.
+PACK_CACHE_ENV = "PIFINDER_PACK_CACHE"
 # A selection change while a run is busy starts a new pass. More passes than
 # this in one run mean that something rewrites the request in a loop.
 MAX_PASSES = 5
@@ -300,6 +304,13 @@ def missing_estimate(pack: Pack) -> Optional[nixos_upgrade.DownloadEstimate]:
     return nixos_upgrade.estimate_from_closure(pack.store_path, closure)
 
 
+def pack_caches() -> tuple[str, ...]:
+    """The caches that serve the signed narinfos of the packs: the pack
+    cache first, then the Attic caches."""
+    url = os.environ.get(PACK_CACHE_ENV, "").strip().rstrip("/")
+    return ((url,) if url else ()) + tuple(nixos_upgrade.CACHES)
+
+
 def patch_bases(pack: Pack, old_pack: Optional[str]) -> Dict[str, List[str]]:
     """New shard to the old shard of the same name: the patch base."""
     if not old_pack:
@@ -342,7 +353,7 @@ def install(pack: Pack, status: Status) -> bool:
         staged = delta_updates.prefetch_deltas(
             pack.store_path,
             estimate.paths,
-            nixos_upgrade.CACHES,
+            pack_caches(),
             progress=lambda step, done, total: status.set(
                 name, data_packs.CHECKING, done, total, unit="paths"
             ),
@@ -368,7 +379,7 @@ def install(pack: Pack, status: Status) -> bool:
         if nixos_upgrade.log_says_no_space(PACK_LOG_FILE):
             status.set(name, data_packs.NEEDS_SPACE, nixos_upgrade.free_bytes(), needed)
             return False
-        availability = nixos_upgrade.classify_store_path(pack.store_path)
+        availability = nixos_upgrade.classify_store_path(pack.store_path, pack_caches())
         if availability == nixos_upgrade.UNREACHABLE:
             error = "offline"
         elif availability == nixos_upgrade.ABSENT:

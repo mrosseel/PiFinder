@@ -104,6 +104,16 @@ def test_patch_base_is_the_old_shard_of_the_same_name(monkeypatch):
     assert pack_service.patch_bases(_pack(), None) == {}
 
 
+def test_pack_caches_put_the_pack_cache_first(monkeypatch):
+    monkeypatch.delenv(pack_service.PACK_CACHE_ENV, raising=False)
+    assert pack_service.pack_caches() == tuple(nixos_upgrade.CACHES)
+
+    monkeypatch.setenv(pack_service.PACK_CACHE_ENV, "https://packs.example.org/")
+    assert pack_service.pack_caches() == ("https://packs.example.org",) + tuple(
+        nixos_upgrade.CACHES
+    )
+
+
 def test_profile_generations_and_names():
     _link_generation(1, V1)
     _link_generation(2, V2)

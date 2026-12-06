@@ -1,6 +1,6 @@
-# Large data ships as data packs outside the system: shards in Attic, one profile per pack, updated by the differ
+# Large data ships as data packs outside the system: shards in an S3 pack cache, one profile per pack, updated by the differ
 
-**Status:** decided 2026-12-05, built 2026-12-05 (plan steps B1 to B8), not yet tested on a Pi. This version replaces the design of 2026-09-26: the differ ([ADR 0036](./0036-delta-updates-on-demand-differ.md)) replaces the Attic chunk transfer, and each system build pins the pack versions.
+**Status:** decided 2026-12-05, built 2026-12-05 (plan steps B1 to B8), not yet tested on a Pi. This version replaces the design of 2026-09-26: the differ ([ADR 0036](./0036-delta-updates-on-demand-differ.md)) replaces the Attic chunk transfer, and each system build pins the pack versions. Changed 2026-12-06: the packs are in a public S3 bucket, not in Attic.
 
 PiFinder has large data sets. The catalog images are 4.0 GB, and a Gaia deep chart catalog is on the `deepchart` branch. They do not belong in the system closure: the first boot after the migration would then wait for gigabytes, a failed data download would fail the system update, and no user could leave the data out.
 
@@ -14,7 +14,17 @@ PiFinder has large data sets. The catalog images are 4.0 GB, and a Gaia deep cha
 
 **A shard is a fixed-output store path below 256 MiB.** Its store path comes from the hash of its content, so the same files always give the same store path, and an unchanged shard never downloads again. The 256 MiB limit is the patch window of the differ.
 
-**A pack is a small store path that joins its shards** into one folder tree, with symlinks to the files. CI builds the shards and the pack, and pushes them to the `pifinder-release` cache.
+**A pack is a small store path that joins its shards** into one folder tree, with symlinks to the files. CI builds the shards and the pack, and uploads them to the pack cache.
+
+## The pack cache
+
+**The pack cache is a public S3 bucket**, `pifinder-packs` in `us-west-1`, in the same AWS account as the chunk store of Attic. It is a plain Nix binary cache, signed with its own key `pifinder-packs-1`.
+
+- **Devices download the packs from the bucket directly.** No pack data goes through the server. The bucket is the last substituter of the device, so a system update asks it only for paths that the other caches do not have.
+- **The differ reads the bucket too.** For a changed shard, it fetches the old and the new shard from the bucket one time, and keeps the patch for all devices. A pack update thus costs the server about two shards of traffic for each changed shard, one time in total.
+- **CI uploads with `nix copy`.** It checks the narinfo of each pack in the bucket first, and builds and uploads only a new pack. The build gets the shards that the bucket has from the bucket, so it fetches only new shards from `files.pifinder.eu`.
+- **The bucket keeps each upload for ever.** A pack is small next to the system closures, and a rollback must find the old version.
+- Without a pack key in the device configuration, the device does not use the bucket.
 
 **The catalog image pack** holds the POSS images only: 17,614 files, 4.0 GB. The SDSS images are not used. The pack has the same layout as the old folder, `<last character of the name>/<name>_POSS.jpg`, so `0` to `9` at the top. Each of these 10 folders is about 408 MiB, so each folder is cut into 4 shards: 40 shards of about 102 MiB. A file goes to the shard `int(sha256(file name)[:8], 16) % 4` of its folder, so a new image always goes to the same shard. Each shard leaves about 154 MiB to grow before it reaches the patch window.
 
@@ -88,6 +98,10 @@ There are no pop-ups in the observing tool, and no web UI for packs for now.
 
 - **Data in the system closure, rejected.** A rollback is automatic, but the first boot and each update wait for all data, a failed data download fails the update, and no user can leave the data out.
 - **The pack list in the update manifest, rejected.** A data update then needs no system build. But code and data can go out of step, and a rollback does not bring back the old list.
+- **The packs in Attic (`pifinder-release`), rejected 2026-12-06.** Attic stores a NAR as chunks of about 64 KiB in S3. For a NAR of more than one chunk, the server fetches the chunks from S3, joins them and sends the NAR. A download of all packs costs the server about 4 GB in and 4 GB out for each device, and the CI upload sends 4 GB through it too. This can make the server stop responding.
+- **Attic without chunks, rejected.** Attic then redirects a download to S3. But the setting is for the whole Attic server, the upload still goes through the server, and the differ loses its ranking by chunks.
+- **Cloudflare R2 for the pack cache, rejected.** R2 has no charge for downloads, but it is a new account and new keys. S3 is in the account that Attic already uses.
+- **A pack cache without the differ, rejected.** One changed image would cost a download of the whole shard, about 102 MB.
 - **Transfer by Attic chunks (the 2026-09-26 design), rejected.** It needs a compiled FastCDC helper on the Pi, a new server endpoint and an exact copy of Attic's chunk settings. The differ already patches paths below 256 MiB. Images change rarely, and an image with other bytes shares little with any chunk.
 - **A whole download of each changed shard, rejected as the only way.** 10 new images would cost 102 MB. It stays as the fallback of the differ.
 - **20 shards of about 204 MiB, rejected.** Each shard leaves only about 52 MiB to grow, and a shard that passes the patch window must be cut again and downloads in full.
@@ -105,7 +119,9 @@ There are no pop-ups in the observing tool, and no web UI for packs for now.
 ## Consequences
 
 - Each pack update opens its own differ session, with the pack as the target. The server sizes the budget from the pack closure, so it needs no change.
-- CI pushes the shards and the packs to `pifinder-release`. A pack path is not in any system closure, so the short-retention cache would collect it while a stable system still lists it.
+- CI uploads the shards and the packs to the pack cache. It needs the secrets `PACKS_AWS_ACCESS_KEY_ID`, `PACKS_AWS_SECRET_ACCESS_KEY` and `PACKS_SIGNING_KEY`. Without them it does not upload the packs.
+- Each download from S3 has a charge, about $0.09 for each GB. A full download of the catalog images is about $0.36.
+- The bucket allows public reads and public listing. With the listing, a missing narinfo gives 404, not 403, so the device can tell "not in the cache" from "offline".
 - A new image means: build the new `tar.zst` of its shard, upload it to `files.pifinder.eu`, and change the hash in Nix. A shard that passes 256 MiB must be cut again, and its new shards download in full.
 - A patch needs about twice the shard size of free disk, about 200 MB.
 - The app must work with a pack that is missing, incomplete or older.

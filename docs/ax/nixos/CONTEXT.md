@@ -94,6 +94,13 @@ A release-level rollback — demoting a buggy official Release (to draft/prerele
 The binary cache at `cache.pifinder.io`, with two namespaces: `pifinder` (dev builds, short retention) and `pifinder-release` (tagged releases, GC-disabled). Every Pi substitutes signed store paths from here. Hosted on the Fork's side through Phase 1.
 _Avoid_: "cachix" (an earlier/alternative cache; the current one is Attic — see [ADR 0037](../../adr/0037-nixos-builds-cache-and-update-channels.md)).
 
+**Differ**:
+`pifinder-differ` at `deltas.pifinder.io`, beside the Attic cache. It makes byte-level patches between an old and a new version of a store path, so a device downloads only the difference. Any failure falls back to a normal download. See [ADR 0036](../../adr/0036-delta-updates-on-demand-differ.md).
+_Avoid_: "delta server" in new text.
+
+**Pack cache**:
+The public S3 bucket `pifinder-packs`: a plain Nix binary cache with the data packs and their shards, signed with the key `pifinder-packs-1`. Devices download packs from it directly, not through the server. See [ADR 0040](../../adr/0040-data-packs.md).
+
 **pi5 runner**:
 The self-hosted aarch64 GitHub Actions runner that builds NixOS systems natively, with a hosted `ubuntu-*-arm` runner (also native aarch64 — no emulation) as fallback. Fork-side infrastructure through Phase 1.
 
