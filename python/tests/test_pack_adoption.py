@@ -232,3 +232,23 @@ def test_adopt_shard_releases_gc_lock_before_discard_on_failure(monkeypatch, tmp
 
     assert not pack_adoption.adopt_shard(shard, files)
     assert saw_unlocked == [True]
+
+
+def test_a_shard_from_a_stopped_run_counts_as_adopted(monkeypatch, tmp_path):
+    # The run before stopped after it deleted the kept files of the shard,
+    # and before it wrote the done file.
+    shard = Shard("catalog-images-0-0", str(tmp_path / "x-catalog-images-0-0"), "h", 1)
+    other = Shard("catalog-images-0-2", str(tmp_path / "x-catalog-images-0-2"), "h", 1)
+    pack = data_packs.Pack(
+        "catalog-images", 1, str(tmp_path / "pack"), 2, 2, False, (shard, other)
+    )
+    data_packs.ADOPTED_ROOT_DIR.mkdir()
+    os.symlink(shard.store_path, data_packs.ADOPTED_ROOT_DIR / shard.name)
+    monkeypatch.setattr(pack_adoption, "path_valid", lambda path: True)
+    (tmp_path / "kept").mkdir()
+
+    adopted = pack_adoption.adopt(
+        pack, CATALOG_IMAGES, tmp_path / "kept", pack_adoption.Status()
+    )
+
+    assert adopted == 1
