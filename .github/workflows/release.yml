@@ -70,18 +70,18 @@ jobs:
         id: sha
         run: echo "source_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Ensure nix is on PATH (self-hosted runner)
-        run: |
-          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.nix-profile/bin" >> "$GITHUB_PATH"
+      # The shared CI action and scripts come from the ref that runs this
+      # workflow, because the source to build can be another repo or branch.
+      - uses: actions/checkout@v4
+        with:
+          path: .ci
+          sparse-checkout: .github
+          persist-credentials: false
 
-      - name: Setup Attic caches (cache.pifinder.io)
-        env:
-          ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
-        run: |
-          nix profile install nixpkgs#attic-client
-          attic login pifinder https://cache.pifinder.io "$ATTIC_TOKEN"
-          attic use pifinder:pifinder
+      - uses: ./.ci/.github/actions/setup-nix
+        with:
+          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          self-hosted: "true"
 
       - name: Build and push release closure to Attic
         id: push
@@ -98,6 +98,9 @@ jobs:
           fi
           echo "store_path=$STORE_PATH" >> "$GITHUB_OUTPUT"
 
+      - name: Push dev shell to the cache
+        run: .ci/.github/scripts/push_dev_shell.sh aarch64-linux
+
       # Data packs go to the pack cache, a public S3 bucket (ADR 0040).
       - name: Upload data packs to the pack cache
         env:
@@ -110,7 +113,6 @@ jobs:
           else
             echo "::warning::No pack cache secrets: the data packs are not uploaded"
           fi
-
       # Lean image: the system and an empty PiFinder_data.
       - name: Build SD image
         run: |
@@ -177,21 +179,17 @@ jobs:
         id: sha
         run: echo "source_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - uses: DeterminateSystems/nix-installer-action@main
+      # The shared CI action and scripts come from the ref that runs this
+      # workflow, because the source to build can be another repo or branch.
+      - uses: actions/checkout@v4
         with:
-          determinate: false
-          extra-conf: |
-            extra-system-features = big-parallel
-            extra-substituters = https://cache.pifinder.io/pifinder
-            extra-trusted-public-keys = pifinder:8UU/O3oLkaJHHUyqEcPGl+9F1m4MqDca39Ewl49jBmE=
+          path: .ci
+          sparse-checkout: .github
+          persist-credentials: false
 
-      - name: Setup Attic caches (cache.pifinder.io)
-        env:
-          ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
-        run: |
-          nix profile install nixpkgs#attic-client
-          attic login pifinder https://cache.pifinder.io "$ATTIC_TOKEN"
-          attic use pifinder:pifinder
+      - uses: ./.ci/.github/actions/setup-nix
+        with:
+          attic-token: ${{ secrets.ATTIC_TOKEN }}
 
       - name: Build and push release closure to Attic
         id: push
@@ -205,6 +203,9 @@ jobs:
           fi
           echo "store_path=$STORE_PATH" >> "$GITHUB_OUTPUT"
 
+      - name: Push dev shell to the cache
+        run: .ci/.github/scripts/push_dev_shell.sh aarch64-linux
+
       # Data packs go to the pack cache, a public S3 bucket (ADR 0040).
       - name: Upload data packs to the pack cache
         env:
@@ -217,7 +218,6 @@ jobs:
           else
             echo "::warning::No pack cache secrets: the data packs are not uploaded"
           fi
-
       # Lean image: the system and an empty PiFinder_data.
       - name: Build SD image
         run: |
