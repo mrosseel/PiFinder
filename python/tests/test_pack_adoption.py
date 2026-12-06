@@ -202,8 +202,6 @@ def test_adopt_shard_deletes_the_copy_when_the_check_fails(monkeypatch, tmp_path
 def test_adopt_shard_releases_gc_lock_before_discard_on_failure(monkeypatch, tmp_path):
     """discard() runs nix-store --delete (exclusive gc.lock), so adopt_shard
     must release its shared gc.lock before calling discard() on failure."""
-    import fcntl
-
     monkeypatch.setenv(pack_adoption.COPY_ENV, "1")
     _write(tmp_path / "kept", {"0/M20_POSS.jpg": b"a1"})
     files = {PurePosixPath("0/M20_POSS.jpg"): tmp_path / "kept/0/M20_POSS.jpg"}
