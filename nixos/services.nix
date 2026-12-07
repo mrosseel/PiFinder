@@ -727,13 +727,19 @@ in {
       app_healthy() {
         for i in $(seq 1 "$1"); do
           if systemctl is-active --quiet pifinder.service; then
-            UPTIME=$(systemctl show pifinder.service --property=ExecMainStartTimestamp --value)
-            START_EPOCH=$(date -d "$UPTIME" +%s 2>/dev/null || echo 0)
-            NOW_EPOCH=$(date +%s)
-            RUNNING_FOR=$((NOW_EPOCH - START_EPOCH))
-            if [ "$RUNNING_FOR" -ge 15 ]; then
-              echo "pifinder.service healthy (running ''${RUNNING_FOR}s)."
-              return 0
+            # Use monotonic timestamps so an NTP/GPS wall-clock step during
+            # boot can neither confirm a crash-looping build early nor roll
+            # back a healthy one.
+            START_MONO_US=$(systemctl show pifinder.service --property=ExecMainStartTimestampMonotonic --value)
+            read -r UP_SEC _ < /proc/uptime
+            NOW_MONO=''${UP_SEC%%.*}
+            if [ -n "$START_MONO_US" ] && [ "$START_MONO_US" -gt 0 ]; then
+              START_MONO=$((START_MONO_US / 1000000))
+              RUNNING_FOR=$((NOW_MONO - START_MONO))
+              if [ "$RUNNING_FOR" -ge 15 ]; then
+                echo "pifinder.service healthy (running ''${RUNNING_FOR}s)."
+                return 0
+              fi
             fi
           fi
           sleep 5

@@ -79,10 +79,13 @@ in
 
   testScript = ''
     machine.wait_for_unit("chronyd.service")
-    print(machine.succeed(
+    conf = machine.succeed(
         "grep -v '^\\s*$' $(systemctl show -p ExecStart chronyd"
         " | grep -o '/nix/store/[^ ;]*chrony.conf')"
-    ))
+    )
+    print(conf)
+    assert "makestep 1 3" in conf, f"expected bounded makestep in chrony.conf:\n{conf}"
+    assert "refclock SHM 2 refid GPS2" in conf, f"expected USB GPS SHM 2 in chrony.conf:\n{conf}"
 
     machine.succeed("systemctl start fake-gps")
     machine.wait_for_open_port(5000)
