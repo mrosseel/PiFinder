@@ -60,6 +60,7 @@
       ./nixos/hardware.nix
       ./nixos/networking.nix
       ./nixos/services.nix
+      ./nixos/time.nix
       ./nixos/python-env.nix
       ./nixos/migration.nix
       ./nixos/packs.nix
@@ -540,6 +541,9 @@
 
     packages.x86_64-linux.pifinder-kernel-cross = pifinderCrossKernel;
 
+    # VM test of the GPS time path (gpsd -> chrony -> system clock).
+    checks.x86_64-linux.chrony-gps =
+      nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/chrony-gps/test.nix;
     # VM test of the space guard that frees a full SD card at boot.
     checks.x86_64-linux.space-guard =
       nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/space-guard/test.nix;
@@ -549,7 +553,6 @@
     # VM test of the diagnostics record that each failure path writes.
     checks.x86_64-linux.diagnostics =
       nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/diagnostics/test.nix;
-
     devShells = {
       x86_64-linux.default = mkDevShell "x86_64-linux";
       aarch64-linux.default = mkDevShell "aarch64-linux";

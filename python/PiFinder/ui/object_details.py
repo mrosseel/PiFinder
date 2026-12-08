@@ -495,7 +495,7 @@ class UIObjectDetails(UIModule):
             self._load_image()
 
     def active(self):
-        self.activation_time = time.time()
+        self.activation_time = time.monotonic()
 
     def _check_catalog_initialized(self):
         code = self.object.catalog_code
@@ -750,7 +750,7 @@ class UIObjectDetails(UIModule):
         self.update()
 
     def maybe_add_to_recents(self):
-        if self.activation_time < time.time() - self.__ACTIVATION_TIMEOUT:
+        if self.activation_time < time.monotonic() - self.__ACTIVATION_TIMEOUT:
             self.ui_state.add_recent(self.object)
             self.active()  # reset activation time
 

@@ -166,7 +166,7 @@ class MenuManager:
             self.stack[-1].inactive()
             self.stack.pop()
             self.stack[-1].active()
-            self._stack_anim_counter = time.time() + self.config_object.get_option(
+            self._stack_anim_counter = time.monotonic() + self.config_object.get_option(
                 "menu_anim_speed", 0
             )
             self._stack_anim_direction = 1
@@ -221,7 +221,7 @@ class MenuManager:
 
         self.stack[-1].active()
         if len(self.stack) > 1:
-            self._stack_anim_counter = time.time() + self.config_object.get_option(
+            self._stack_anim_counter = time.monotonic() + self.config_object.get_option(
                 "menu_anim_speed", 0
             )
             self._stack_anim_direction = -1
@@ -301,7 +301,8 @@ class MenuManager:
         self.stack[-1].update()
 
         # are we animating?
-        if self._stack_anim_counter > time.time():
+        anim_now = time.monotonic()
+        if self._stack_anim_counter > anim_now:
             if self._stack_anim_direction == 1:
                 # backing out....
                 top_image = self._stack_top_image
@@ -313,7 +314,7 @@ class MenuManager:
                     )
                     * (
                         self.config_object.get_option("menu_anim_speed", 0)
-                        - (self._stack_anim_counter - time.time())
+                        - (self._stack_anim_counter - anim_now)
                     )
                 )
             else:
@@ -324,7 +325,7 @@ class MenuManager:
                         self.display_class.resolution[0]
                         / self.config_object.get_option("menu_anim_speed", 0)
                     )
-                    * (self._stack_anim_counter - time.time())
+                    * (self._stack_anim_counter - anim_now)
                 )
             bottom_image.paste(top_image, (top_pos, 0))
 
@@ -347,7 +348,7 @@ class MenuManager:
                 self.shared_state.set_current_ui_state(ui_state)
                 self._published_ui_state = ui_state
 
-        if time.time() < UIModule.message_until:
+        if time.monotonic() < UIModule.message_until:
             return None
 
         self.display_class.device.display(screen_to_display)
