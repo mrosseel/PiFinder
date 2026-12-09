@@ -19,6 +19,9 @@ import functools
 import io
 import json
 import logging
+import threading
+import time
+from pathlib import Path
 from typing import Tuple
 
 import numpy as np
@@ -37,6 +40,11 @@ _API_OPTICAL_TRAIN = OpticalTrainResolver()
 # Screen size for the blank frame when the server has no display size.
 DEFAULT_SCREEN_SIZE = (128, 128)
 SCREEN_SCALE_MAX = 8
+
+# A long exposure makes one capture cycle take seconds, so a full-sensor frame
+# request waits this long for the camera.
+RAW_FULL_TIMEOUT_S = 15.0
+RAW_FULL_POLL_S = 0.25
 
 
 def _json_response(data, status=200):
@@ -87,6 +95,18 @@ def screen_png(
     if img is None:
         img = Image.new("RGB", size, color=(0, 0, 0))
     return _pil_to_png_bytes(_scale_image(img, scale))
+
+
+def _raw_frame_image(raw) -> Image.Image:
+    """A camera frame as a PIL image for PNG output.
+
+    The camera stores the 10/12-bit sensor values in uint16. Pillow opens a
+    2-D uint16 array as "I;16", so the PNG is 16-bit grayscale and keeps
+    every ADU.
+    """
+    if hasattr(raw, "save"):
+        return raw.convert("RGB") if raw.mode != "RGB" else raw
+    return Image.fromarray(np.asarray(raw))
 
 
 def _pointing_to_dict(p):
@@ -802,26 +822,60 @@ def register_api_routes(app, server_instance, require_auth=False):
             if raw is None:
                 return _json_response({"note": "No raw image available"}, 503)
             # raw may be a PIL Image or a NumPy array
-            if hasattr(raw, "save"):
-                img = raw.convert("RGB") if raw.mode != "RGB" else raw
-            else:
-                # The camera stores the 10/12-bit sensor values in uint16.
-                # Pillow opens a 2-D uint16 array as "I;16", so the PNG is
-                # 16-bit grayscale and keeps every ADU. Mode "L" read the
-                # 16-bit buffer as 8-bit bytes and gave noise.
-                img = Image.fromarray(np.asarray(raw))
-            return _png_response(img)
+            return _png_response(_raw_frame_image(raw))
         except Exception as e:
             logger.error("api/camera/raw error: %s", e)
             return _json_response({"error": str(e)}, 500)
+
+    # One full-sensor frame request at a time: shared state holds one answer.
+    raw_full_lock = threading.Lock()
+
+    @app.route("/api/camera/rawfull")
+    @_login_required
+    def api_camera_rawfull():
+        """Return one uncropped 16-bit sensor frame, margins included.
+
+        /api/camera/raw is the crop. The full frame is about 4 MB, so the
+        camera stores one only on request: this asks for it and waits for
+        the next capture.
+        """
+        deadline = time.monotonic() + RAW_FULL_TIMEOUT_S
+        if not raw_full_lock.acquire(timeout=RAW_FULL_TIMEOUT_S):
+            return _json_response(
+                {"note": "Another full-sensor frame request is still waiting"}, 503
+            )
+        try:
+            state = server_instance.shared_state
+            request_id = state.request_cam_raw_full()
+            while True:
+                answered, frame = state.take_cam_raw_full(request_id)
+                if answered:
+                    if frame is None:
+                        return _json_response(
+                            {
+                                "note": "This camera gives no full-sensor frame "
+                                "(debug camera, no camera or Test Mode)"
+                            },
+                            503,
+                        )
+                    return _png_response(_raw_frame_image(frame))
+                if time.monotonic() >= deadline:
+                    state.cancel_cam_raw_full(request_id)
+                    return _json_response(
+                        {"note": "Timed out waiting for a full-sensor frame"}, 504
+                    )
+                time.sleep(RAW_FULL_POLL_S)
+        except Exception as e:
+            logger.error("api/camera/rawfull error: %s", e)
+            return _json_response({"error": str(e)}, 500)
+        finally:
+            raw_full_lock.release()
 
     @app.route("/api/camera/debug")
     @_login_required
     def api_camera_debug():
         """Return the latest debug frame from the solver_debug_dumps directory"""
         try:
-            from pathlib import Path
-
             debug_dir = Path("/home/pifinder/PiFinder_data/solver_debug_dumps")
             if not debug_dir.exists():
                 debug_dir = Path("solver_debug_dumps")

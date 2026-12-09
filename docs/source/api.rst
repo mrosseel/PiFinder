@@ -102,7 +102,7 @@ Images
 ------
 
 These endpoints return a PNG directly, which makes them easy to embed in a
-browser or save to a file.
+browser or save to a file. The camera endpoints need the web interface login.
 
 GET /api/screen
     The current screen as a PNG. This is the image the screen shows, at the
@@ -118,6 +118,18 @@ GET /api/camera/raw
     The raw CMOS camera image as a 16-bit grayscale PNG, when one is
     available; otherwise ``503``. The pixel values are the sensor values
     (10 or 12 bits), so the image looks dark in a normal image viewer.
+    This image is the cropped square of the sensor.
+
+GET /api/camera/rawfull
+    One full camera frame as a 16-bit grayscale PNG. The frame has all the
+    sensor pixels, with the margins that ``/api/camera/raw`` crops off.
+
+    A full frame is about 4 MB, so the camera makes one only when you ask.
+    The call waits for the next camera capture and returns that frame. With a
+    long exposure this takes some seconds. If no frame comes in 15 seconds,
+    the call returns ``504``. This also happens in sleep mode, because the
+    camera then captures only every 30 seconds. The debug camera, no camera
+    and Test Mode give no full frame, and the call returns ``503``.
 
 GET /api/camera/debug
     The most recent solver debug frame from the debug-dump directory, as a PNG;
