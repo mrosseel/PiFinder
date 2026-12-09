@@ -19,6 +19,7 @@ import functools
 import io
 import json
 import logging
+from typing import Tuple
 
 import numpy as np
 from flask import request, session, Response
@@ -32,6 +33,10 @@ logger = logging.getLogger("PiFinderAPI")
 # One resolver for the chart endpoint: the server is single-instance and the
 # resolver only rebuilds when the sensor or lens actually changes.
 _API_OPTICAL_TRAIN = OpticalTrainResolver()
+
+# Screen size for the blank frame when the server has no display size.
+DEFAULT_SCREEN_SIZE = (128, 128)
+SCREEN_SCALE_MAX = 8
 
 
 def _json_response(data, status=200):
@@ -53,6 +58,35 @@ def _pil_to_png_bytes(img: Image.Image) -> bytes:
 def _png_response(img: Image.Image) -> Response:
     """Wrap a PIL Image in a Flask PNG response"""
     return Response(_pil_to_png_bytes(img), content_type="image/png")
+
+
+def _scale_image(img: Image.Image, scale: int) -> Image.Image:
+    """Nearest-neighbour upscale by an integer factor, clamped to 1..8.
+
+    Nearest-neighbour keeps the pixel grid sharp for docs captures.
+    """
+    scale = max(1, min(SCREEN_SCALE_MAX, int(scale)))
+    if scale == 1:
+        return img
+    w, h = img.size
+    return img.resize((w * scale, h * scale), Image.Resampling.NEAREST)
+
+
+def screen_png(
+    shared_state, size: Tuple[int, int] = DEFAULT_SCREEN_SIZE, scale: int = 1
+) -> bytes:
+    """The current PiFinder screen as PNG bytes, for /image and /api/screen.
+
+    Before the UI shows its first screen, or when shared state does not
+    answer, this gives a black frame of the display size.
+    """
+    try:
+        img = shared_state.screen()
+    except (OSError, EOFError):
+        img = None
+    if img is None:
+        img = Image.new("RGB", size, color=(0, 0, 0))
+    return _pil_to_png_bytes(_scale_image(img, scale))
 
 
 def _pointing_to_dict(p):
@@ -725,15 +759,23 @@ def register_api_routes(app, server_instance, require_auth=False):
 
     @app.route("/api/screen")
     def api_screen():
-        """Return the current screen display as a 128x128 PNG, equivalent to /image"""
+        """Return the current screen display as a PNG, equivalent to /image.
+
+        ``scale=N`` (integer, clamped to 1..8) enlarges each screen pixel to
+        an N x N block. ``scale=1``, the default, gives the same bytes as
+        /image.
+        """
+        size = getattr(server_instance, "display_resolution", DEFAULT_SCREEN_SIZE)
         try:
-            img = server_instance.shared_state.screen()
-            if img is None:
-                img = Image.new("RGB", (128, 128), color=(0, 0, 0))
-            return _png_response(img)
+            scale = int(request.args.get("scale", 1))
+        except (TypeError, ValueError):
+            scale = 1
+        try:
+            png = screen_png(server_instance.shared_state, size, scale)
+            return Response(png, content_type="image/png")
         except Exception as e:
             logger.error("api/screen error: %s", e)
-            empty = Image.new("RGB", (128, 128), color=(73, 109, 137))
+            empty = Image.new("RGB", size, color=(73, 109, 137))
             return _png_response(empty)
 
     @app.route("/api/camera/raw")

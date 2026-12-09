@@ -100,8 +100,14 @@ These endpoints return a PNG directly, which makes them easy to embed in a
 browser or save to a file.
 
 GET /api/screen
-    The current 128×128 device screen as a PNG — the same image shown on the
-    OLED.
+    The current screen as a PNG. This is the image the screen shows, at the
+    screen resolution, for example 176×176 on rev4 and 128×128 on v3. Before the
+    PiFinder shows its first screen, you get a black image of the same size.
+
+    Add ``scale=N`` to enlarge each screen pixel to an N×N block. ``N`` is an
+    integer from 1 to 8. A smaller value gives 1 and a larger value gives 8.
+    The enlarged image keeps sharp pixel edges, so it is good for
+    documentation. ``scale=1`` gives the same image as no ``scale``.
 
 GET /api/camera/raw
     The raw CMOS camera image as a 16-bit grayscale PNG, when one is
@@ -143,6 +149,9 @@ Example
 
     # Save the current screen to a file
     curl http://pifinder.local/api/screen -o screen.png
+
+    # Save the screen at 4 times its size, for documentation
+    curl "http://pifinder.local/api/screen?scale=4" -o screen_x4.png
 
     # Simulate pressing the UP button
     curl -X POST http://pifinder.local/api/key \
