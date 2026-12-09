@@ -92,8 +92,17 @@ class Op:
 
 @dataclass
 class Screen:
+    """One screen of a help. ``page`` is the index of the help page it
+    shows, ``rows`` the number of lines and key rows on it. ``next_fits``
+    is True when the first row of the next screen of the same page would
+    also fit here: only the balance of a short last screen does that."""
+
     ops: List[Op] = field(default_factory=list)
     titled: bool = False
+    page: int = 0
+    rows: int = 0
+    key_rows: int = 0
+    next_fits: bool = False
 
 
 class _Metrics:
@@ -109,19 +118,19 @@ class _Metrics:
         self.key_font = fonts.sized(display_class.help_key_font_size)
         self.key_digit_font = fonts.sized(display_class.help_key_font_size, bold=True)
         self.text_font = fonts.large
-        self.more_font = fonts.bold
+        self.fonts = fonts
 
         self.margin = max(2, fonts.base.width // 2)
         self.key_pitch_gap = max(2, self.key_font.height // 4)
         self.text_pitch = self.text_font.height + max(1, self.text_font.height // 16)
 
-        # The "more" mark: its height is the height of the word. The
-        # triangles beside it are as high as a lower-case letter.
-        more_box = self.more_font.font.getbbox(_("more"))
-        more_top, more_bottom = more_box[1], more_box[3]
-        self.more_h = max(3, more_bottom - more_top)
-        self.more_offset = more_top
-        x_box = self.more_font.font.getbbox("m")
+        # The "more" mark sits in a band as high as the English word in the
+        # bold font, in every language, so the room for content does not
+        # change with the language. The triangles are as high as a
+        # lower-case letter.
+        band_box = fonts.bold.font.getbbox("more")
+        self.more_h = max(3, band_box[3] - band_box[1])
+        x_box = fonts.bold.font.getbbox("m")
         self.x_height = max(3, x_box[3] - x_box[1])
 
         # Content is placed by the top of its capital letters. The bottom
@@ -400,6 +409,7 @@ class _Block:
     height: int
     advance: int
     ops: List[Op]
+    is_key: bool = False
 
 
 def _shift(ops: Sequence[Op], dy: int) -> List[Op]:
@@ -488,7 +498,7 @@ def _key_block(key: Key, column: int, font: Font, m: _Metrics) -> _Block:
     extra = (len(lines) - 1) * int(font.height)
     height = extra + _visual_bottom(font)
     advance = extra + int(m.key_font.height) + m.key_pitch_gap
-    return _Block(max(height, unit), advance, ops)
+    return _Block(max(height, unit), advance, ops, is_key=True)
 
 
 def _text_blocks(text: str, m: _Metrics, center: bool = False) -> List[_Block]:
@@ -531,10 +541,23 @@ def _title_ops(title: str, m: _Metrics) -> List[Op]:
     return ops
 
 
+def _more_font(word: str, m: _Metrics) -> Font:
+    """The largest UI font in which ``word`` is not much higher than the
+    band of the "more" mark. Latin ascenders may rise above the band, a
+    CJK word gets a smaller font."""
+    limit = m.more_h + max(2, m.more_h // 2)
+    for font in (m.fonts.bold, m.fonts.base, m.fonts.small):
+        box = font.font.getbbox(word)
+        if box[3] - box[1] <= limit:
+            return font
+    return m.fonts.small
+
+
 def _more_ops(m: _Metrics, at_top: bool) -> List[Op]:
     """The "more" mark: a word between two triangles, centred."""
     word = _("more")
-    font = m.more_font
+    font = _more_font(word, m)
+    word_box = font.font.getbbox(word)
     tri_h = min(m.more_h, m.x_height)
     tri_w = max(3, tri_h * 2 - 1)
     gap = max(1, tri_h // 3)
@@ -543,8 +566,10 @@ def _more_ops(m: _Metrics, at_top: bool) -> List[Op]:
     x = (m.res_x - total) // 2
     top = m.margin if at_top else m.res_y - m.margin - m.more_h
     direction = "up" if at_top else "down"
-    y_text = top - m.more_offset
-    tri_top = top + (m.more_h - tri_h) // 2
+    # The word stands on the bottom of the band. The triangles are centred
+    # on the word.
+    y_text = top + m.more_h - word_box[3]
+    tri_top = y_text + (word_box[1] + word_box[3] - tri_h) // 2
     return [
         Op("triangle", (x, tri_top, x + tri_w, tri_top + tri_h), MORE, direction),
         Op(
@@ -580,6 +605,44 @@ def _page_blocks(
     return blocks
 
 
+def _fits(blocks: Sequence[_Block], top: int, bottom: int) -> bool:
+    y = top
+    for block in blocks:
+        if y + block.height > bottom:
+            return False
+        y += block.advance
+    return True
+
+
+def _split_screens(blocks: Sequence[_Block], m: _Metrics) -> List[List[_Block]]:
+    """Fills screens in order. A block goes to the next screen only when it
+    does not fit."""
+    screens: List[List[_Block]] = [[]]
+    y = m.content_top
+    for block in blocks:
+        if screens[-1] and y + block.height > m.content_bottom:
+            screens.append([])
+            y = m.content_top
+        screens[-1].append(block)
+        y += block.advance
+    return screens
+
+
+def _balance(screens: List[List[_Block]], m: _Metrics, last_page: bool) -> None:
+    """Keeps a single row from being alone on the last screen of a page.
+
+    On the last screen of the help there is no bottom "more" mark, so the
+    row can go up into that band. Otherwise the screen before gives one row
+    to the last screen."""
+    if len(screens) < 2 or len(screens[-1]) != 1:
+        return
+    merged = screens[-2] + screens[-1]
+    if last_page and _fits(merged, m.content_top, m.res_y - m.margin):
+        screens[-2:] = [merged]
+    elif len(screens[-2]) >= 3:
+        screens[-1].insert(0, screens[-2].pop())
+
+
 def layout(pages: Sequence[Page], display_class) -> List[Screen]:
     """Places the pages on screens for this display. Each page starts on a
     new screen, and a page that does not fit continues on the next one."""
@@ -589,22 +652,37 @@ def layout(pages: Sequence[Page], display_class) -> List[Screen]:
     label_font = _label_font(keys, column, m)
 
     screens: List[Screen] = []
-    for page in pages:
-        screen = Screen()
-        screens.append(screen)
-        if isinstance(page, KeyPage) and page.title:
-            screen.ops.extend(_title_ops(page.title, m))
-            screen.titled = True
-        y = m.content_top
-        empty = True
-        for block in _page_blocks(page, m, column, label_font):
-            if not empty and y + block.height > m.content_bottom:
-                screen = Screen()
-                screens.append(screen)
-                y = m.content_top
-            screen.ops.extend(_shift(block.ops, y))
-            y += block.advance
-            empty = False
+    carry: List[_Block] = []
+    for index, page in enumerate(pages):
+        blocks = carry + _page_blocks(page, m, column, label_font)
+        groups = _split_screens(blocks, m)
+        _balance(groups, m, last_page=index == len(pages) - 1)
+        carry = []
+        next_page = pages[index + 1] if index + 1 < len(pages) else None
+        if (
+            len(groups) > 1
+            and len(groups[-1]) == 1
+            and groups[-1][0].is_key
+            and isinstance(next_page, TextPage)
+        ):
+            # A key row that would be alone on a screen stays there with
+            # the text of the next page below it.
+            carry = groups.pop()
+        for number, blocks in enumerate(groups):
+            screen = Screen(page=index, rows=len(blocks))
+            screen.key_rows = sum(1 for block in blocks if block.is_key)
+            if number + 1 < len(groups):
+                screen.next_fits = _fits(
+                    blocks + groups[number + 1][:1], m.content_top, m.content_bottom
+                )
+            screens.append(screen)
+            if number == 0 and isinstance(page, KeyPage) and page.title:
+                screen.ops.extend(_title_ops(page.title, m))
+                screen.titled = True
+            y = m.content_top
+            for block in blocks:
+                screen.ops.extend(_shift(block.ops, y))
+                y += block.advance
 
     for i, screen in enumerate(screens):
         if i > 0 and not screen.titled:

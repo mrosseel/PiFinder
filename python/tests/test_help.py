@@ -144,6 +144,54 @@ def test_every_page_fits_the_screen(language, display_cls):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("display_cls", DISPLAYS)
+@pytest.mark.parametrize("language", LANGUAGES, indirect=True)
+def test_screens_are_full_and_tails_are_not_alone(language, display_cls):
+    """A screen moves on only when the next row does not fit. Only the
+    balance of a short last screen leaves room, and it then gives that
+    screen at least 2 rows. A key row is never alone on a screen."""
+    display = _display(display_cls, language)
+    for name, pages_for in HELP.items():
+        screens = render.layout(pages_for(), display)
+        where = f"{language} {display_cls.__name__} {name}"
+        for i, screen in enumerate(screens):
+            same_page = [s for s in screens if s.page == screen.page]
+            last_of_page = screen is same_page[-1]
+            if screen.next_fits:
+                after = screens[i + 1]
+                assert after is same_page[-1] and after.rows == 2, where
+            if last_of_page and len(same_page) > 1 and screen.rows < 2:
+                before = same_page[-2]
+                assert before.rows < 3, where
+            if screen.key_rows:
+                assert screen.rows >= 2, where
+
+
+@pytest.mark.unit
+def test_a_short_tail_moves_up_into_the_last_screen():
+    """The last screen of a help has no bottom mark, so a single last line
+    goes up into that band. Before a later page, the screen before gives
+    one line instead."""
+    display = _display(DisplayHeadless, "en")
+    for words in range(10, 80):
+        pages = [TextPage("word " * words)]
+        screens = render.layout(pages, display)
+        assert screens[-1].rows >= 2 or len(screens) == 1, words
+        followed = render.layout(pages + [TextPage("end")], display)
+        mine = [s for s in followed if s.page == 0]
+        assert mine[-1].rows >= 2 or len(mine) == 1, words
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("language", LANGUAGES, indirect=True)
+def test_four_key_rows_fit_on_the_128_display(language):
+    """The band of the "more" mark does not grow with the language font."""
+    display = _display(DisplayHeadless, language)
+    screens = render.layout(HELP["align"](), display)
+    assert screens[0].key_rows == 4
+
+
+@pytest.mark.unit
 def test_long_text_continues_with_more_marks():
     display = _display(DisplayHeadless, "en")
     screens = render.layout([TextPage("word " * 200)], display)

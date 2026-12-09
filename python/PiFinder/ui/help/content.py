@@ -158,7 +158,10 @@ def gpsstatus() -> List[Page]:
     return [
         KeyPage(
             _("GPS STATUS"),
-            (Key("square", _("Toggle Details")),),
+            (
+                Key("square", _("Toggle Details")),
+                Key("left", _("Back")),
+            ),
         ),
         TextPage(
             _paragraphs(
