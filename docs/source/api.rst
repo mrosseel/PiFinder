@@ -24,6 +24,11 @@ GET /api/status
     ``solve_state``, ``camera_type``, ``location``, ``solution``, ``datetime``
     (both ``utc`` and ``local``), ``imu``, ``sqm`` and ``software_version``.
 
+    The PiFinder reads each value on its own. If a read fails, that field is
+    ``null`` and an ``error`` object gives the field name and the error
+    message. The other fields still have their values, and the status code is
+    ``200``. When all reads succeed, the response has no ``error`` key.
+
 GET /api/time
     The current ``utc`` and ``local`` time plus the active ``timezone``.
 

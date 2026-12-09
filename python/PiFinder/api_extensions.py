@@ -209,30 +209,45 @@ def register_api_routes(app, server_instance, require_auth=False):
     # ───────────────────────────────────────────────
     @app.route("/api/status")
     def api_status():
-        try:
-            ss = server_instance.shared_state
-            loc = ss.location()
-            sol = ss.solution()
-            dt_utc = ss.datetime()
+        ss = server_instance.shared_state
+        errors = {}
 
-            data = {
-                "power_state": ss.power_state(),
-                "solve_state": ss.solve_state(),
-                "camera_type": ss.camera_type(),
-                "location": loc.to_dict() if loc else None,
-                "solution": _solution_to_dict(sol),
-                "datetime": {
-                    "utc": dt_utc.isoformat() if dt_utc else None,
-                    "local": ss.local_datetime().isoformat() if dt_utc else None,
-                },
-                "imu": ss.imu().to_dict() if ss.imu() else None,
-                "sqm": ss.sqm().to_dict() if ss.sqm() else None,
-                "software_version": utils.get_version(),
-            }
-            return _json_response(data)
-        except Exception as e:
-            logger.error("api/status error: %s", e)
-            return _json_response({"error": str(e)}, 500)
+        def _field(name, read):
+            # Each read can fail on its own, for example when the shared
+            # state manager stops. That field is null and the error map
+            # names it. The other fields stay.
+            try:
+                return read()
+            except Exception as e:
+                logger.warning("api/status: %s read failed: %s", name, e)
+                errors[name] = str(e)
+                return None
+
+        def _to_dict(value):
+            return value.to_dict() if value else None
+
+        dt_utc = _field("datetime", ss.datetime)
+        data = {
+            "power_state": _field("power_state", ss.power_state),
+            "solve_state": _field("solve_state", ss.solve_state),
+            "camera_type": _field("camera_type", ss.camera_type),
+            "location": _field("location", lambda: _to_dict(ss.location())),
+            "solution": _field("solution", lambda: _solution_to_dict(ss.solution())),
+            "datetime": {
+                "utc": dt_utc.isoformat() if dt_utc else None,
+                "local": (
+                    _field("datetime.local", lambda: ss.local_datetime().isoformat())
+                    if dt_utc
+                    else None
+                ),
+            },
+            "imu": _field("imu", lambda: _to_dict(ss.imu())),
+            "sqm": _field("sqm", lambda: _to_dict(ss.sqm())),
+            "software_version": _field("software_version", utils.get_version),
+        }
+        if errors:
+            data["error"] = errors
+        return _json_response(data)
 
     # ───────────────────────────────────────────────
     # 2. Atomic endpoints (fetch individual items on demand)
