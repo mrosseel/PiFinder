@@ -10,7 +10,7 @@ from PiFinder import cat_images
 from PiFinder.object_sequence import ObjectSequence, listing_keys
 from PiFinder.composite_object import MagnitudeObject
 from PiFinder.ui.marking_menus import MarkingMenuOption, MarkingMenu
-from PiFinder.catalog_names import catalog_name_msgid
+from PiFinder.catalog_names import designation_prefix
 from PiFinder.obj_types import OBJ_TYPES
 from PiFinder.ui.align import align_on_radec
 from PiFinder.ui.base import UIModule
@@ -54,12 +54,6 @@ def _catalog_db() -> ObjectsDatabase:
     if _objects_db is None:
         _objects_db = ObjectsDatabase()
     return _objects_db
-
-
-def _catalog_label(catalog_code: str) -> str:
-    """The translated catalog display name, or the code when it has none."""
-    name = catalog_name_msgid(catalog_code)
-    return _(name) if name else catalog_code
 
 
 # Handle to the observations DB, opened once and shared across detail views.
@@ -249,8 +243,8 @@ class UIObjectDetails(UIModule):
     def _other_catalog_descriptions(self) -> dict:
         """
         Descriptions from the object's *other* catalog listings (an object can
-        live in NGC, M, Collinder, ...), keyed by catalog display name and
-        sequence ("Collinder 24") and ordered as stored in the DB.  Empty for virtual objects (planets, comets,
+        live in NGC, M, Collinder, ...), keyed by designation and ordered as
+        stored in the DB.  Empty for virtual objects (planets, comets,
         coordinate list entries), which have no DB row.
         """
         if self.object.object_id is None or self.object.object_id < 0:
@@ -265,7 +259,9 @@ class UIObjectDetails(UIModule):
                 continue  # the home listing is shown first, unlabeled
             desc = (row["description"] or "").strip()
             if desc:
-                out[f"{_catalog_label(row['catalog_code'])} {row['sequence']}"] = desc
+                out[f"{designation_prefix(row['catalog_code'])} {row['sequence']}"] = (
+                    desc
+                )
         return out
 
     def update_object_info(self):

@@ -6,7 +6,12 @@ import pytest
 # ``PiFinder.ui`` import.
 import PiFinder.i18n  # noqa: F401
 
-from PiFinder.catalog_names import CATALOG_NAMES, catalog_name_msgid
+from PiFinder.catalog_names import (
+    CATALOG_NAMES,
+    CATALOGS_BY_CODE,
+    TOP_LEVEL,
+    designation_prefix,
+)
 from PiFinder.composite_object import CompositeObject
 from PiFinder.db import objects_db
 from PiFinder.ui import menu_structure, object_details
@@ -74,9 +79,14 @@ def test_catalog_filter_matches_by_catalog_menu():
 
 @pytest.mark.smoke
 def test_catalog_menus_come_from_the_catalog_name_table():
-    """Both catalog menus list the catalog name table, in table order."""
-    expected = [
-        (() if c.group is None else (c.group,), c.name, c.code) for c in CATALOG_NAMES
+    """Both catalog menus list TOP_LEVEL, then the grouped catalogs in order."""
+    top = [CATALOGS_BY_CODE[code] for code in TOP_LEVEL]
+    grouped = [c for c in CATALOG_NAMES if c.group is not None]
+    expected = [((), c.name, c.code) for c in top] + [
+        ((c.group,), c.name, c.code)
+        for group in dict.fromkeys(c.group for c in grouped)
+        for c in grouped
+        if c.group == group
     ]
     for menu in _catalog_menus():
         assert _catalog_entries(menu) == expected
@@ -106,22 +116,27 @@ def test_every_catalog_has_a_name():
 
 
 @pytest.mark.smoke
-def test_a_code_has_one_name_and_is_once_in_each_group():
-    """A code listed in two groups (NGC, Messier) has the same name in both."""
-    names: dict = {}
-    placements = set()
-    for catalog in CATALOG_NAMES:
-        code = catalog.code
-        assert names.setdefault(code, catalog.name) == catalog.name, code
-        assert (code, catalog.group) not in placements, code
-        placements.add((code, catalog.group))
+def test_each_code_is_once_in_the_table():
+    codes = [catalog.code for catalog in CATALOG_NAMES]
+    assert len(codes) == len(set(codes))
 
 
 @pytest.mark.smoke
-def test_catalog_name_lookup():
-    assert catalog_name_msgid("Col") == "Collinder"
-    assert catalog_name_msgid("M") == "Messier"
-    assert catalog_name_msgid("XYZ") is None
+def test_top_level_lists_catalogs_without_a_group():
+    """A catalog without a group is only in the menus through TOP_LEVEL."""
+    assert set(TOP_LEVEL) <= set(CATALOGS_BY_CODE)
+    assert len(TOP_LEVEL) == len(set(TOP_LEVEL))
+    for catalog in CATALOG_NAMES:
+        if catalog.group is None:
+            assert catalog.code in TOP_LEVEL, catalog.code
+
+
+@pytest.mark.smoke
+def test_designation_prefix():
+    assert designation_prefix("Col") == "Collinder"
+    assert designation_prefix("NGC") == "NGC"
+    assert designation_prefix("H") == "H"
+    assert designation_prefix("XYZ") == "XYZ"
 
 
 class _FakeCatalogDb:
@@ -133,15 +148,17 @@ class _FakeCatalogDb:
 
 
 @pytest.mark.smoke
-def test_object_details_labels_other_listings_by_catalog_name(monkeypatch):
-    """Other listings are labeled "<catalog display name> <sequence>".
+def test_object_details_labels_other_listings_by_designation(monkeypatch):
+    """Other listings are labeled "<designation prefix> <sequence>".
 
-    A code that is not in the table keeps the code as its label.
+    The prefix is the catalog's proper name where it has one ("Collinder 24"),
+    and the code otherwise ("H 244"), also for a code not in the table.
     """
     rows = [
         {"id": 1, "catalog_code": "NGC", "sequence": 869, "description": "home"},
         {"id": 2, "catalog_code": "Col", "sequence": 24, "description": "col text"},
-        {"id": 3, "catalog_code": "XYZ", "sequence": 5, "description": "xyz text"},
+        {"id": 3, "catalog_code": "H", "sequence": 244, "description": "h text"},
+        {"id": 4, "catalog_code": "XYZ", "sequence": 5, "description": "xyz text"},
     ]
     monkeypatch.setattr(object_details, "_catalog_db", lambda: _FakeCatalogDb(rows))
     details = UIObjectDetails.__new__(UIObjectDetails)
@@ -149,5 +166,6 @@ def test_object_details_labels_other_listings_by_catalog_name(monkeypatch):
 
     assert details._other_catalog_descriptions() == {
         "Collinder 24": "col text",
+        "H 244": "h text",
         "XYZ 5": "xyz text",
     }

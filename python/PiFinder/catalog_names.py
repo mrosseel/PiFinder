@@ -5,7 +5,8 @@ the menu group it is listed in.
 This table is the single source for the Objects > By Catalog menu, the
 Set Filters > Catalogs menu and the catalog labels on the object details
 screen. The names are English msgids. They are extracted for translation here
-and translated where they are shown.
+and translated where they are shown. The designation prefixes are proper names
+and are not translated.
 """
 
 from dataclasses import dataclass
@@ -23,25 +24,28 @@ class NamedCatalog:
 
     code: str  # catalog code, e.g. "Col"
     name: str  # catalog display name (English msgid), e.g. "Collinder"
-    group: Optional[str] = None  # submenu name (msgid); None = top level
+    group: Optional[str] = None  # submenu name (msgid); None = top level only
+    # The proper name astronomers write before the number ("Collinder 24").
+    # Not translated. None: the code is the prefix ("NGC 7000", "H 244").
+    designation: Optional[str] = None
 
 
 DSO = _("DSO...")
 STARS = _("Stars...")
 
-# The table is in menu order. A group submenu is placed where its first catalog
-# is. NGC and Messier are in the table twice: at the top level and in DSO.
+# One row per catalog. In a group the rows are in menu order, and the groups
+# are in the order of their first row.
 CATALOG_NAMES: Tuple[NamedCatalog, ...] = (
     NamedCatalog("PL", _("Planets")),
     NamedCatalog("CM", _("Comets")),
-    NamedCatalog("NGC", _("NGC")),
-    NamedCatalog("M", _("Messier")),
-    NamedCatalog("Abl", _("Abell Pn"), DSO),
+    NamedCatalog("Abl", _("Abell Pn"), DSO, "Abell"),
     NamedCatalog("Arp", _("Arp Galaxies"), DSO),
-    NamedCatalog("B", _("Barnard"), DSO),
+    NamedCatalog("B", _("Barnard"), DSO, "Barnard"),
     NamedCatalog("C", _("Caldwell"), DSO),
-    NamedCatalog("Col", _("Collinder"), DSO),
+    NamedCatalog("Col", _("Collinder"), DSO, "Collinder"),
     NamedCatalog("EGC", _("E.G. Globs"), DSO),
+    # Har and Lyn sequences are our row numbers, not the catalog's own numbers
+    # ("Lynga 3" is a different cluster), so they keep the code.
     NamedCatalog("Har", _("Harris Globs"), DSO),
     NamedCatalog("H", _("Herschel 400"), DSO),
     NamedCatalog("IC", _("IC"), DSO),
@@ -49,7 +53,7 @@ CATALOG_NAMES: Tuple[NamedCatalog, ...] = (
     NamedCatalog("M", _("Messier"), DSO),
     NamedCatalog("NGC", _("NGC"), DSO),
     NamedCatalog("PK", _("PK Planetary"), DSO),
-    NamedCatalog("Sh2", _("Sharpless"), DSO),
+    NamedCatalog("Sh2", _("Sharpless"), DSO, "Sharpless"),
     NamedCatalog("Ta2", _("TAAS 200"), DSO),
     NamedCatalog("Str", _("Bright Named"), STARS),
     NamedCatalog("Nam", _("Named Stars"), STARS),
@@ -64,36 +68,42 @@ CATALOG_NAMES: Tuple[NamedCatalog, ...] = (
 # Remove local definition and reactivate the global gettext function (that translates)
 del _
 
-_NAME_BY_CODE: Dict[str, str] = {}
-for _catalog in CATALOG_NAMES:
-    _NAME_BY_CODE.setdefault(_catalog.code, _catalog.name)
-del _catalog
+# The catalogs at the top level of the catalog menus, before the groups.
+TOP_LEVEL: Tuple[str, ...] = ("PL", "CM", "NGC", "M")
+
+CATALOGS_BY_CODE: Dict[str, NamedCatalog] = {c.code: c for c in CATALOG_NAMES}
 
 
-def catalog_name_msgid(catalog_code: str) -> Optional[str]:
-    """The untranslated catalog display name, or None for an unknown code."""
-    return _NAME_BY_CODE.get(catalog_code)
+def designation_prefix(catalog_code: str) -> str:
+    """The prefix of a listing's label: the catalog's proper name, or the code."""
+    catalog = CATALOGS_BY_CODE.get(catalog_code)
+    if catalog is None or catalog.designation is None:
+        return catalog_code
+    return catalog.designation
 
 
 def catalog_menu_items(
     leaf: Dict[str, Any], submenu: Dict[str, Any]
 ) -> List[Dict[str, Any]]:
     """
-    Menu items for all catalogs, in table order. ``leaf`` holds the extra keys
-    of a catalog item, ``submenu`` the extra keys of a group item ("DSO...").
-    Names stay msgids: UITextMenu translates them when it draws them.
+    Menu items for all catalogs: the TOP_LEVEL catalogs, then one submenu per
+    group. ``leaf`` holds the extra keys of a catalog item, ``submenu`` the
+    extra keys of a group item ("DSO..."). Names stay msgids: UITextMenu
+    translates them when it draws them.
     """
-    items: List[Dict[str, Any]] = []
+
+    def item(catalog: NamedCatalog) -> Dict[str, Any]:
+        return {"name": catalog.name, **leaf, "value": catalog.code}
+
+    items = [item(CATALOGS_BY_CODE[code]) for code in TOP_LEVEL]
     groups: Dict[str, List[Dict[str, Any]]] = {}
     for catalog in CATALOG_NAMES:
-        item = {"name": catalog.name, **leaf, "value": catalog.code}
         if catalog.group is None:
-            items.append(item)
             continue
         if catalog.group not in groups:
             groups[catalog.group] = []
             items.append(
                 {"name": catalog.group, **submenu, "items": groups[catalog.group]}
             )
-        groups[catalog.group].append(item)
+        groups[catalog.group].append(item(catalog))
     return items
