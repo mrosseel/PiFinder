@@ -106,6 +106,25 @@ let
     fi
     printf 'pifinder:%s\n' "$NEW_PASSWORD" | ${pkgs.shadow}/bin/chpasswd
   '';
+  # gpsd start script. GPSD_OPTIONS, OPTIONS and DEVICES come from
+  # /etc/default/gpsd, as in the packaged gpsd.service. The GPS Baud Rate menu
+  # writes gps_baud_rate to config.json. 115200 sets a fixed speed. All other
+  # values keep GPSD_OPTIONS, which is the autobaud hunt unless gpsBaud is set.
+  # The script writes the speed to /run/pifinder-gpsd/speed for the app.
+  pifinder-gpsd-start = pkgs.writeShellScript "pifinder-gpsd-start" ''
+    BAUD=$(${pkgs.jq}/bin/jq -r '.gps_baud_rate // empty' \
+      /home/pifinder/PiFinder_data/config.json 2>/dev/null || true)
+    if [ "$BAUD" = "115200" ]; then
+      SPEED=115200
+      SPEED_OPTIONS="-s 115200"
+    else
+      SPEED=auto
+      SPEED_OPTIONS="''${GPSD_OPTIONS:-}"
+    fi
+    printf '%s\n' "$SPEED" > /run/pifinder-gpsd/speed || true
+    # The option variables contain more than one word, so they are not quoted.
+    exec ${pkgs.gpsd}/sbin/gpsd $SPEED_OPTIONS ''${OPTIONS:-} ''${DEVICES:-}
+  '';
 in {
   options.pifinder = {
     devMode = lib.mkOption {
@@ -356,6 +375,7 @@ in {
       { command = "/run/current-system/sw/bin/systemctl restart pifinder.service"; options = [ "NOPASSWD" ]; }
       { command = "/run/current-system/sw/bin/systemctl stop pifinder.service"; options = [ "NOPASSWD" ]; }
       { command = "/run/current-system/sw/bin/systemctl start pifinder.service"; options = [ "NOPASSWD" ]; }
+      { command = "/run/current-system/sw/bin/systemctl restart gpsd.service"; options = [ "NOPASSWD" ]; }
       { command = "/run/current-system/sw/bin/systemctl restart avahi-daemon.service"; options = [ "NOPASSWD" ]; }
       { command = "/run/current-system/sw/bin/avahi-set-host-name *"; options = [ "NOPASSWD" ]; }
       { command = "/run/current-system/sw/bin/shutdown -r now"; options = [ "NOPASSWD" ]; }
@@ -371,6 +391,15 @@ in {
   # ---------------------------------------------------------------------------
   # Cedar Detect star detection gRPC server
   # ---------------------------------------------------------------------------
+  # The solver gives images to cedar-detect through POSIX shared memory in
+  # /dev/shm, owned by pifinder. pifinder is a normal user, so with the
+  # default RemoveIPC=yes, logind deletes that memory when the last pifinder
+  # login session ends (for example an SSH logout). The services hold no
+  # login session. After the deletion, each solve uses the slower gRPC path
+  # that sends the image inline. Raspbian sets the same value in
+  # /etc/systemd/logind.conf.d/pifinder-removeipc.conf.
+  services.logind.settings.Login.RemoveIPC = false;
+
   systemd.services.cedar-detect = {
     description = "Cedar Detect Star Detection Server";
     after = [ "basic.target" "pifinder-recovery-hold.service" ];
@@ -731,8 +760,9 @@ in {
         rm -f "$MARKER"
         # current-build.json was written for the (now failed) generation before
         # its reboot; left in place it makes the rolled-back system misreport
-        # its identity (and the update UI mis-hide entries). Remove it — version
-        # display falls back to the baked build metadata.
+        # its identity (and the update UI mis-hide entries). Remove it. The app
+        # then shows the label that build-labels.json has for the running
+        # build, or the hash prefix of its store path (utils.get_version).
         rm -f /var/lib/pifinder/current-build.json
         nix-env -p /nix/var/nix/profiles/system --set "$1"
         "$1/bin/switch-to-configuration" boot || true
@@ -928,6 +958,16 @@ in {
     GPSD_OPTIONS="${lib.optionalString (cfg.gpsBaud != null) "-s ${toString cfg.gpsBaud}"}"
     USBAUTO="true"
   '';
+
+  # Start gpsd through pifinder-gpsd-start, so that it uses the speed from the
+  # GPS Baud Rate menu. The app restarts gpsd after a change (sudo rule above).
+  systemd.services.gpsd = {
+    unitConfig.RequiresMountsFor = "/home/pifinder/PiFinder_data";
+    serviceConfig = {
+      RuntimeDirectory = "pifinder-gpsd";
+      ExecStart = [ "" "${pifinder-gpsd-start}" ];
+    };
+  };
 
   # Ensure gpsd user/group exist (normally created by services.gpsd module)
   users.users.gpsd = {
