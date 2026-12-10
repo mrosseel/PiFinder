@@ -295,14 +295,72 @@ def remove_profile(name: str) -> List[str]:
 def prune_generations(
     name: str,
     kept: Dict[str, set],
-) -> None:
+    *,
+    delete: bool = True,
+) -> int:
     """Remove the old generations of a pack profile that no kept system
-    generation lists. The next garbage collection deletes their paths."""
+    generation lists. When `delete` is true, immediately delete the
+    unreferenced pack paths and shards from the store. Returns the number
+    of unlinked generation links."""
     current = profile_target(name)
+    keep_targets = kept.get(name, set())
+    removed_targets: List[str] = []
+    removed_count = 0
     for number, target in profile_generations(name).items():
-        if target == current or target in kept.get(name, set()):
+        if target == current or target in keep_targets:
             continue
-        (data_packs.PROFILE_DIR / f"{name}-{number}-link").unlink(missing_ok=True)
+        link = data_packs.PROFILE_DIR / f"{name}-{number}-link"
+        try:
+            link.unlink()
+            removed_count += 1
+        except FileNotFoundError:
+            continue
+        removed_targets.append(target)
+    if delete and removed_targets:
+        unique_targets = list(dict.fromkeys(removed_targets))
+        shards: List[str] = []
+        for target in unique_targets:
+            shards += references(target)
+        # Packs first: a pack refers to its shards. delete_paths skips any
+        # path still held by the active pack or another kept generation.
+        delete_paths(unique_targets)
+        delete_paths(shards)
+    return removed_count
+
+
+def prune_all_profiles(*, keep_rollback: bool = True, delete: bool = True) -> int:
+    """Prune old generations across every pack profile.
+
+    When `keep_rollback` is true, keep every pack version listed by any kept
+    system generation. When false, drop every non-current pack generation so
+    its unreferenced shards can be reclaimed.
+    """
+    kept = kept_pack_paths() if keep_rollback else {}
+    removed = 0
+    for name in profile_names():
+        removed += prune_generations(name, kept, delete=delete)
+    return removed
+
+
+def free_pack_space(needed: int) -> int:
+    """Reclaim space from old pack generations when free space is below
+    `needed`. First prunes generations no kept system generation lists; if
+    space is still short (outside recovery mode), drops non-current pack
+    rollback generations while keeping each pack's active version."""
+    free = nixos_upgrade.free_bytes()
+    if free >= needed:
+        return free
+    logger.warning(
+        "%d bytes free, %d needed: pruning old pack generations", free, needed
+    )
+    prune_all_profiles(keep_rollback=True, delete=True)
+    free = nixos_upgrade.free_bytes()
+    if free >= needed:
+        return free
+    if not nixos_upgrade.generations.recovery_mode_active():
+        prune_all_profiles(keep_rollback=False, delete=True)
+        free = nixos_upgrade.free_bytes()
+    return free
 
 
 # ---------------------------------------------------------------- actions
@@ -372,7 +430,7 @@ def install(pack: Pack, status: Status) -> bool:
         status.set(name, data_packs.FAILED, error="cannot check the store")
         return False
     needed = estimate.total_bytes + nixos_upgrade.SPACE_RESERVE_BYTES
-    free = nixos_upgrade.free_bytes()
+    free = free_pack_space(needed)
     if free < needed:
         status.set(name, data_packs.NEEDS_SPACE, free, needed)
         return False

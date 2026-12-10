@@ -135,11 +135,61 @@ def test_prune_keeps_generations_that_a_kept_system_lists(monkeypatch):
     _link_generation(1, old)
     _link_generation(2, V1)
     _link_generation(3, V2)
+    deleted = []
     monkeypatch.setattr(pack_service, "profile_target", lambda name: V2)
+    monkeypatch.setattr(
+        pack_service,
+        "references",
+        lambda path: [OLD_A, SAME_B] if path == old else [],
+    )
+    monkeypatch.setattr(
+        pack_service, "delete_paths", lambda paths: deleted.append(list(paths))
+    )
 
-    pack_service.prune_generations("test-pack", {"test-pack": {V1}})
+    removed = pack_service.prune_generations("test-pack", {"test-pack": {V1}})
 
+    assert removed == 1
     assert pack_service.profile_generations("test-pack") == {2: V1, 3: V2}
+    assert deleted == [[old], [OLD_A, SAME_B]]
+
+
+def test_install_frees_old_pack_generations_when_space_is_tight(monkeypatch):
+    """When disk space is tight, install drops non-current rollback pack
+    generations (keeping the active pack) before giving up with NEEDS_SPACE."""
+    old = "/nix/store/" + "f" * 32 + "-pifinder-test-pack"
+    _link_generation(1, old)
+    _link_generation(2, V1)
+    monkeypatch.setattr(pack_service, "profile_target", lambda name: V1)
+    monkeypatch.setattr(pack_service, "kept_pack_paths", lambda: {"test-pack": {old}})
+    monkeypatch.setattr(
+        pack_service,
+        "references",
+        lambda path: [OLD_A] if path == old else [],
+    )
+    deleted = []
+    monkeypatch.setattr(
+        pack_service, "delete_paths", lambda paths: deleted.append(list(paths))
+    )
+    monkeypatch.setattr(
+        pack_service,
+        "missing_estimate",
+        lambda pack: nixos_upgrade.DownloadEstimate((V2, NEW_A), 1000),
+    )
+    monkeypatch.setattr(
+        nixos_upgrade.generations, "recovery_mode_active", lambda: False
+    )
+    # Tight at first, still tight after keep_rollback=True (since `old` is
+    # listed in kept_pack_paths), enough space once keep_rollback=False drops it.
+    free_values = iter([10, 10, 10**12])
+    monkeypatch.setattr(nixos_upgrade, "free_bytes", lambda *_a: next(free_values))
+    monkeypatch.setattr(nixos_upgrade, "run_build", lambda *a, **k: 0)
+    monkeypatch.setattr(pack_service, "set_profile", lambda name, path: None)
+    status = pack_service.Status()
+
+    assert pack_service.install(_pack(), status)
+    assert pack_service.profile_generations("test-pack") == {2: V1}
+    assert deleted == [[old], [OLD_A]]
+    assert status.packs["test-pack"]["state"] == data_packs.INSTALLED
 
 
 def test_kept_pack_paths_reads_each_system_generation(tmp_path):
