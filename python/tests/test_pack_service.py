@@ -246,6 +246,31 @@ def test_install_reports_needed_space(monkeypatch):
     assert built == []
 
 
+def test_install_fast_paths_already_valid_store_path(monkeypatch):
+    """Rollback to a pack already in /nix/store skips free-space checks,
+    delta prefetching, and nix build."""
+    monkeypatch.setattr(pack_service, "profile_target", lambda name: V2)
+    monkeypatch.setattr(pack_service, "path_valid", lambda path: path == V1)
+    monkeypatch.setattr(nixos_upgrade, "free_bytes", lambda *_a: 0)
+
+    def fail(*_a, **_k):
+        raise AssertionError("should not download or build an already-valid pack")
+
+    monkeypatch.setattr(pack_service, "missing_estimate", fail)
+    monkeypatch.setattr(pack_service.delta_updates, "prefetch_deltas", fail)
+    monkeypatch.setattr(nixos_upgrade, "run_build", fail)
+    profiles = []
+    monkeypatch.setattr(
+        pack_service, "set_profile", lambda name, path: profiles.append((name, path))
+    )
+    status = pack_service.Status()
+
+    assert pack_service.install(_pack(store_path=V1), status)
+
+    assert profiles == [("test-pack", V1)]
+    assert status.packs["test-pack"]["state"] == data_packs.INSTALLED
+
+
 def test_install_sets_the_profile_after_the_build(monkeypatch):
     monkeypatch.setattr(pack_service, "profile_target", lambda name: None)
     monkeypatch.setattr(

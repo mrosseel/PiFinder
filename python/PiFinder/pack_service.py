@@ -174,6 +174,8 @@ def kept_pack_paths() -> Dict[str, set]:
 
 
 def path_valid(store_path: str) -> bool:
+    if not Path(store_path).exists():
+        return False
     try:
         result = nixos_upgrade.command(
             ["nix-store", "--check-validity", store_path], check=False, timeout=60
@@ -339,13 +341,30 @@ def patch_bases(pack: Pack, old_pack: Optional[str]) -> Dict[str, List[str]]:
     return bases
 
 
+def _activate_pack(pack: Pack, status: Status) -> bool:
+    name = pack.name
+    try:
+        set_profile(name, pack.store_path)
+    except (nixos_upgrade.UpgradeError, subprocess.TimeoutExpired, OSError) as exc:
+        logger.error("%s: cannot set the profile: %s", name, exc)
+        status.set(name, data_packs.FAILED, error="cannot set the profile")
+        return False
+    release_adopted(pack)
+    delete_kept_folder(name)
+    status.set(name, data_packs.INSTALLED, pack.nar_size, pack.nar_size)
+    logger.info("%s: installed %s", name, pack.store_path)
+    return True
+
+
 def install(pack: Pack, status: Status) -> bool:
     """Download the listed version of `pack` and set its profile."""
     name = pack.name
     current = profile_target(name)
-    if current == pack.store_path and path_valid(pack.store_path):
-        status.set(name, data_packs.INSTALLED, pack.nar_size, pack.nar_size)
-        return True
+    if path_valid(pack.store_path):
+        if current == pack.store_path:
+            status.set(name, data_packs.INSTALLED, pack.nar_size, pack.nar_size)
+            return True
+        return _activate_pack(pack, status)
 
     status.set(name, data_packs.CHECKING)
     estimate = missing_estimate(pack)
@@ -404,17 +423,7 @@ def install(pack: Pack, status: Status) -> bool:
             error = "download failed"
         status.set(name, data_packs.FAILED, error=error)
         return False
-    try:
-        set_profile(name, pack.store_path)
-    except (nixos_upgrade.UpgradeError, subprocess.TimeoutExpired, OSError) as exc:
-        logger.error("%s: cannot set the profile: %s", name, exc)
-        status.set(name, data_packs.FAILED, error="cannot set the profile")
-        return False
-    release_adopted(pack)
-    delete_kept_folder(name)
-    status.set(name, data_packs.INSTALLED, pack.nar_size, pack.nar_size)
-    logger.info("%s: installed %s", name, pack.store_path)
-    return True
+    return _activate_pack(pack, status)
 
 
 def remove(name: str, pack: Optional[Pack], status: Optional[Status]) -> None:
