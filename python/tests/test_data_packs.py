@@ -131,6 +131,21 @@ def test_write_json_fsyncs_file_and_parent(tmp_path, monkeypatch):
     assert len(synced) == 2
 
 
+def test_write_json_replaces_symlink_without_writing_target(tmp_path):
+    victim = tmp_path / "victim.txt"
+    victim.write_text("untouched")
+    target = tmp_path / "packs-status.json"
+    target.symlink_to(victim)
+
+    data_packs.write_json(target, {"catalog-images": {"state": "installed"}})
+
+    assert victim.read_text() == "untouched"
+    assert not target.is_symlink()
+    assert data_packs.json.loads(target.read_text()) == {
+        "catalog-images": {"state": "installed"}
+    }
+
+
 def test_pack_root_checks_installed_format_version(tmp_path):
     store = tmp_path / "store" / "pack-v1"
     store.mkdir(parents=True)

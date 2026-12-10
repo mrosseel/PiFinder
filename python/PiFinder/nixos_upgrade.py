@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import subprocess
+import tempfile
 import urllib.error
 import urllib.request
 from collections import deque
@@ -588,9 +589,29 @@ def run_build(
 
     kept = list(tail or raw_tail)
     # Persist only a short tail for diagnostics — not the ~800k-line stream.
+    # Atomic O_EXCL tempfile + replace avoids following a symlink planted in
+    # the pifinder-owned /run/pifinder directory.
     try:
         log_file.parent.mkdir(parents=True, exist_ok=True)
-        log_file.write_text("\n".join(kept) + "\n")
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=log_file.parent,
+                prefix=f".{log_file.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as fh:
+                tmp_path = Path(fh.name)
+                fh.write("\n".join(kept) + "\n")
+                fh.flush()
+                os.fchmod(fh.fileno(), 0o644)
+            os.replace(tmp_path, log_file)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
     except OSError:
         logger.debug("could not write upgrade log tail", exc_info=True)
 
