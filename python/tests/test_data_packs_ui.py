@@ -150,6 +150,13 @@ def test_pack_root_is_read_again_after_the_time_limit(monkeypatch):
 
     now = [100.0]
     monkeypatch.setattr(data_packs, "pack_root", pack_root)
+    monkeypatch.setattr(
+        data_packs,
+        "load_pack_list",
+        lambda *_a, **_k: (_ for _ in ()).throw(
+            AssertionError("must not reparse packs.json")
+        ),
+    )
     monkeypatch.setattr(cat_images.time, "monotonic", lambda: now[0])
     cache = cat_images._PackRootCache()
     cache.get()

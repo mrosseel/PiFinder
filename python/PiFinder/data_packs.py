@@ -411,13 +411,11 @@ def installed_store_path(name: str, profile_dir: Path = PROFILE_DIR) -> Optional
 
 def pack_root(
     name: str,
-    pack_list: Optional[Dict[str, Pack]] = None,
     profile_dir: Path = PROFILE_DIR,
 ) -> Optional[Path]:
     """The folder of an installed pack, through its profile. None when the
     pack is not installed or the installed pack carries a format that this
     code does not know."""
-    del pack_list  # format check reads the installed pack, not packs.json
     root = profile_dir / name
     if not root.is_dir():
         return None

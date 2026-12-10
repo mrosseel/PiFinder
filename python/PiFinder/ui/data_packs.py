@@ -334,9 +334,7 @@ def read_pack_state() -> PackState:
     incompatible: Dict[str, bool] = {}
     for name, pack in pack_list.items():
         target = data_packs.installed_store_path(name, data_packs.PROFILE_DIR)
-        usable = (
-            data_packs.pack_root(name, pack_list, data_packs.PROFILE_DIR) is not None
-        )
+        usable = data_packs.pack_root(name, data_packs.PROFILE_DIR) is not None
         installed[name] = usable
         incompatible[name] = target is not None and not usable
         update_pending[name] = (

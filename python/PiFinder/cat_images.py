@@ -41,8 +41,7 @@ class _PackRootCache:
         if now - self._checked >= PACK_ROOT_CHECK_SECONDS:
             self._root = data_packs.pack_root(
                 data_packs.CATALOG_IMAGES.name,
-                data_packs.load_pack_list(data_packs.PACK_LIST_FILE),
-                data_packs.PROFILE_DIR,
+                profile_dir=data_packs.PROFILE_DIR,
             )
             self._checked = now
         return self._root

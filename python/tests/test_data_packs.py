@@ -167,8 +167,7 @@ def test_pack_root_checks_installed_format_version(tmp_path):
     assert data_packs.installed_format_version(link) == CATALOG_IMAGES.format_version
     assert data_packs.pack_root("catalog-images", profile_dir=profiles) == link
 
-    # Mismatched formatVersion inside the installed pack is rejected even when
-    # packs.json lists the current formatVersion.
+    # Mismatched formatVersion inside the installed pack is rejected.
     data_packs.write_json(
         store / data_packs.PACK_META_FILE,
         {
@@ -176,20 +175,4 @@ def test_pack_root_checks_installed_format_version(tmp_path):
             "formatVersion": CATALOG_IMAGES.format_version + 1,
         },
     )
-    pack_list = {
-        "catalog-images": data_packs.Pack(
-            name="catalog-images",
-            format_version=CATALOG_IMAGES.format_version,
-            store_path=str(store),
-            bytes=1,
-            nar_size=1,
-            in_full_image=False,
-            shards=(),
-        )
-    }
-    assert (
-        data_packs.pack_root(
-            "catalog-images", pack_list=pack_list, profile_dir=profiles
-        )
-        is None
-    )
+    assert data_packs.pack_root("catalog-images", profile_dir=profiles) is None
