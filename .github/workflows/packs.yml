@@ -7,6 +7,9 @@ name: Upload data packs
 # The pack cache secrets never reach code from the branch or the PR:
 # - The upload script comes from the commit of this workflow (.trusted-ci),
 #   not from the source checkout (source).
+# - The signing key is a secret of the packs environment. The bucket accepts
+#   uploads only with the OIDC token of that environment, so no AWS key is
+#   stored anywhere.
 # - The script evaluates the source flake in pure mode, and the packs build
 #   in the Nix sandbox. Neither can read the environment or /tmp.
 # - For a PR, the run needs the commit you reviewed. It stops when the PR
@@ -38,6 +41,11 @@ jobs:
   upload:
     # The packs are aarch64 derivations (pkgsAarch64 in flake.nix).
     runs-on: ubuntu-24.04-arm
+    environment: packs
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write
     timeout-minutes: 240
     steps:
       - name: Select the source
@@ -96,13 +104,18 @@ jobs:
         with:
           determinate: false
 
+      - name: AWS credentials for the pack cache
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.PACKS_AWS_ROLE_ARN }}
+          aws-region: us-west-1
+          role-duration-seconds: 14400
+
       - name: Upload data packs to the pack cache
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.PACKS_AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.PACKS_AWS_SECRET_ACCESS_KEY }}
           PACKS_SIGNING_KEY: ${{ secrets.PACKS_SIGNING_KEY }}
         run: |
-          if [ -z "$PACKS_SIGNING_KEY" ] || [ -z "$AWS_ACCESS_KEY_ID" ]; then
-            echo "::error::The pack cache secrets are not set"; exit 1
+          if [ -z "$PACKS_SIGNING_KEY" ]; then
+            echo "::error::The packs environment has no PACKS_SIGNING_KEY"; exit 1
           fi
           .trusted-ci/.github/scripts/push_packs.sh ./source

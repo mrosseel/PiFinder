@@ -15,8 +15,10 @@
 # `nix copy` uploads only the paths that the bucket does not have.
 #
 # Environment:
-#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY   write access to the bucket
-#   PACKS_SIGNING_KEY                          the secret key pifinder-packs-1
+#   AWS credentials     write access to the bucket. In CI, these are the
+#                       short-lived credentials of the OIDC role that
+#                       aws-actions/configure-aws-credentials sets.
+#   PACKS_SIGNING_KEY   the secret key pifinder-packs-1
 #
 # Usage:
 #   push_packs.sh [FLAKE]

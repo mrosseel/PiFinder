@@ -19,12 +19,12 @@ name: Build PiFinder NixOS (testable PRs)
 # the only slow one; every build after it is fast. The self-hosted Pi5 is a
 # last-resort fallback that only runs if the hosted build fails.
 #
-# Data packs: a PR build does not upload them, and no job here gets the pack
-# cache secrets (PACKS_*). push_packs.sh would come from the PR head, so its
-# author could read the AWS keys and the pack signing key. Packs upload only
-# in the release and in the manual "Upload data packs" run (packs.yml). A PR
-# that changes a pack builds and installs, but a device gets the new pack
-# only after one of these runs (ADR 0040).
+# Data packs: a PR build does not upload them. No job here uses the packs
+# environment, so none gets the pack signing key or AWS access to the pack
+# cache. push_packs.sh would come from the PR head, so its author could read
+# them. Packs upload only in the release and in the manual "Upload data
+# packs" run (packs.yml). A PR that changes a pack builds and installs, but
+# a device gets the new pack only after one of these runs (ADR 0040).
 #
 # When a PR closes, the prune-manifest job removes the builds of all PRs that
 # are no longer open. Otherwise devices offer code that will never be merged.
