@@ -382,20 +382,85 @@ def pack_caches() -> tuple[str, ...]:
     return ((url,) if url else ()) + tuple(nixos_upgrade.CACHES)
 
 
-def patch_bases(pack: Pack, old_pack: Optional[str]) -> Dict[str, List[str]]:
-    """New shard to the old shard of the same name: the patch base."""
-    if not old_pack:
+def _store_shards_by_name(
+    names: set[str], store_dir: Optional[Path] = None
+) -> Dict[str, List[str]]:
+    """Exact shard name -> matching store paths in `store_dir`, newest first."""
+    if not names:
         return {}
-    old_by_name = {}
-    for path in references(old_pack):
-        parts = delta_updates.split_store_path(path)
-        if parts is not None:
-            old_by_name[parts[1]] = path
-    bases = {}
+    root = delta_updates.STORE_DIR if store_dir is None else store_dir
+    found: Dict[str, List[tuple[float, str]]] = {}
+    try:
+        with os.scandir(root) as entries:
+            for entry in entries:
+                if entry.name.endswith((".drv", ".lock")):
+                    continue
+                parts = delta_updates.split_store_path(entry.path)
+                if parts is None or parts[1] not in names:
+                    continue
+                try:
+                    mtime = entry.stat(follow_symlinks=False).st_mtime
+                except OSError:
+                    mtime = 0.0
+                found.setdefault(parts[1], []).append((mtime, entry.path))
+    except OSError:
+        return {}
+    return {
+        name: [path for _mtime, path in sorted(items, reverse=True)]
+        for name, items in found.items()
+    }
+
+
+def patch_bases(pack: Pack, old_pack: Optional[str]) -> Dict[str, List[str]]:
+    """Map each shard of `pack` to up to MAX_CANDIDATES local shards with
+    the exact same shard name, best guess first:
+      1. Active pack profile (`old_pack`)
+      2. Other kept generations of this pack profile (newest first)
+      3. Adopted shard roots (`/nix/var/nix/gcroots/pifinder-packs/<shard>`)
+      4. Any other matching shard in `/nix/store` (newest mtime first)
+    """
+    shard_names = {shard.name for shard in pack.shards}
+    by_name: Dict[str, List[str]] = {}
+
+    def add(name: str, path: str) -> None:
+        if name not in shard_names:
+            return
+        bucket = by_name.setdefault(name, [])
+        if path not in bucket:
+            bucket.append(path)
+
+    pack_targets: List[str] = []
+    if old_pack:
+        pack_targets.append(old_pack)
+    for _num, target in sorted(profile_generations(pack.name).items(), reverse=True):
+        if target not in pack_targets:
+            pack_targets.append(target)
+    for target in pack_targets:
+        for path in references(target):
+            parts = delta_updates.split_store_path(path)
+            if parts is not None:
+                add(parts[1], path)
+
     for shard in pack.shards:
-        old = old_by_name.get(shard.name)
-        if old and old != shard.store_path:
-            bases[shard.store_path] = [old]
+        link = data_packs.ADOPTED_ROOT_DIR / shard.name
+        try:
+            if link.is_symlink():
+                resolved = str(link.resolve(strict=True))
+                parts = delta_updates.split_store_path(resolved)
+                if parts is not None and parts[1] == shard.name:
+                    add(shard.name, resolved)
+        except OSError:
+            continue
+
+    for name, paths in _store_shards_by_name(shard_names).items():
+        for path in paths:
+            add(name, path)
+
+    bases: Dict[str, List[str]] = {}
+    for shard in pack.shards:
+        candidates = [p for p in by_name.get(shard.name, []) if p != shard.store_path]
+        if candidates:
+            bases[shard.store_path] = candidates[: delta_updates.MAX_CANDIDATES]
     return bases
 
 

@@ -52,6 +52,7 @@ def _paths(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(pack_service, "SYSTEM_PROFILE_DIR", tmp_path / "profiles")
     monkeypatch.setattr(pack_service, "upgrade_running", lambda: False)
+    monkeypatch.setattr(pack_service.delta_updates, "STORE_DIR", tmp_path / "nix-store")
     (tmp_path / "profiles" / "packs").mkdir(parents=True)
 
 
@@ -109,6 +110,52 @@ def test_patch_base_is_the_old_shard_of_the_same_name(monkeypatch):
     # The unchanged shard needs no patch.
     assert bases == {NEW_A: [OLD_A]}
     assert pack_service.patch_bases(_pack(), None) == {}
+
+
+def test_patch_bases_uses_generations_adopted_roots_and_store(monkeypatch, tmp_path):
+    store = tmp_path / "nix-store"
+    store.mkdir()
+    gen2_a = str(store / ("1" * 32 + "-test-pack-0-0"))
+    adopted_a = store / ("2" * 32 + "-test-pack-0-0")
+    unrooted_a = store / ("3" * 32 + "-test-pack-0-0")
+    other_shard = store / ("4" * 32 + "-test-pack-0-1")
+    for p in (adopted_a, unrooted_a, other_shard):
+        p.mkdir()
+
+    # Gen 2 exists on disk even though V1 is the active profile.
+    _link_generation(1, V1)
+    _link_generation(2, V2)
+    # Adopted root points to adopted_a.
+    data_packs.ADOPTED_ROOT_DIR.mkdir(parents=True)
+    (data_packs.ADOPTED_ROOT_DIR / "test-pack-0-0").symlink_to(adopted_a)
+
+    target_a = str(store / ("9" * 32 + "-test-pack-0-0"))
+    pack = _pack(
+        store_path="/nix/store/" + "f" * 32 + "-pifinder-test-pack",
+        shards=((target_a, "test-pack-0-0"), (SAME_B, "test-pack-0-1")),
+    )
+    monkeypatch.setattr(
+        pack_service,
+        "references",
+        lambda path: [OLD_A, SAME_B]
+        if path == V1
+        else [gen2_a, SAME_B]
+        if path == V2
+        else [],
+    )
+
+    bases = pack_service.patch_bases(pack, V1)
+    # Priority: active profile (OLD_A), newer generation (gen2_a), adopted root
+    # (adopted_a); capped at MAX_CANDIDATES (3) and never mixes 0-1 into 0-0.
+    assert bases[target_a] == [OLD_A, gen2_a, str(adopted_a)]
+    # Exact shard name match picks unrooted other_shard for 0-1 (ignoring SAME_B).
+    assert bases[SAME_B] == [str(other_shard)]
+
+    # Even with no active profile and no generations, adopted + store paths work.
+    for link in list(data_packs.PROFILE_DIR.iterdir()):
+        link.unlink()
+    bases_no_profile = pack_service.patch_bases(pack, None)
+    assert bases_no_profile[target_a] == [str(adopted_a), str(unrooted_a)]
 
 
 def test_pack_caches_put_the_pack_cache_first(monkeypatch):
