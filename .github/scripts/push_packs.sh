@@ -53,6 +53,6 @@ for pack in "${PACKS[@]}"; do
   nix build "$attr" -L --no-link --max-jobs 1 \
     --option extra-substituters "$CACHE_URL" \
     --option extra-trusted-public-keys "$public_key"
-  nix copy --to "s3://${BUCKET}?region=${REGION}&compression=zstd&secret-key=${key}" "$out"
+  nix copy --to "s3://${BUCKET}?region=${REGION}&compression=zstd&compression-level=19&parallel-compression=true&secret-key=${key}" "$out"
   echo "${pack}: uploaded ${out} to ${CACHE_URL}"
 done
