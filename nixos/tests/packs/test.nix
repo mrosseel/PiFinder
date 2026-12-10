@@ -40,6 +40,11 @@ let
   mkPack = version: shards: pkgs.symlinkJoin {
     name = "pifinder-catalog-images-${version}";
     paths = builtins.attrValues shards;
+    postBuild = ''
+      cat > "$out/.pifinder-pack.json" <<'EOF'
+      {"formatVersion":1,"name":"catalog-images"}
+      EOF
+    '';
     passthru = {
       inherit shards;
       shardInfo = lib.mapAttrs (_: s: { inherit (s) narHash narSize; }) shards;

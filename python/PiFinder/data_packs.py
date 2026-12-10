@@ -253,6 +253,8 @@ SELECTION_REQUEST_FILE = Path("/run/pifinder/pack-selection-request.json")
 STATUS_FILE = Path("/run/pifinder/packs-status.json")
 # One profile per pack. The app reads a pack only through its profile.
 PROFILE_DIR = Path("/nix/var/nix/profiles/packs")
+# Metadata stamped inside every pack store path (nixos/pkgs/data-pack.nix).
+PACK_META_FILE = ".pifinder-pack.json"
 SERVICE = "pifinder-packs.service"
 # Garbage-collection roots of the shards that a migrated card adopted (ADR
 # 0040). They keep the shards until the pack that refers to them is
@@ -374,20 +376,41 @@ def known_format(name: str, format_version: int) -> bool:
     return spec is not None and spec.format_version == format_version
 
 
+def installed_format_version(root: Path) -> Optional[int]:
+    """The formatVersion stamped inside an installed pack folder, or None."""
+    raw = _load_json_dict(root / PACK_META_FILE)
+    version = raw.get("formatVersion")
+    if isinstance(version, int) and not isinstance(version, bool):
+        return version
+    return None
+
+
+def installed_store_path(name: str, profile_dir: Path = PROFILE_DIR) -> Optional[str]:
+    """Resolved store path behind the profile symlink of `name`, or None."""
+    link = profile_dir / name
+    try:
+        resolved = link.resolve(strict=True)
+    except OSError:
+        return None
+    return str(resolved) if resolved.is_dir() else None
+
+
 def pack_root(
     name: str,
     pack_list: Optional[Dict[str, Pack]] = None,
     profile_dir: Path = PROFILE_DIR,
 ) -> Optional[Path]:
     """The folder of an installed pack, through its profile. None when the
-    pack is not installed or the running system lists a format that this
+    pack is not installed or the installed pack carries a format that this
     code does not know."""
-    packs = load_pack_list() if pack_list is None else pack_list
-    pack = packs.get(name)
-    if pack is not None and not known_format(name, pack.format_version):
-        return None
+    del pack_list  # format check reads the installed pack, not packs.json
     root = profile_dir / name
-    return root if root.is_dir() else None
+    if not root.is_dir():
+        return None
+    fmt = installed_format_version(root)
+    if fmt is None or not known_format(name, fmt):
+        return None
+    return root
 
 
 def request_selection(

@@ -34,8 +34,25 @@ def _pack(nar_size=SIZE):
     )
 
 
-def _view(entry=None, selected=False, requested=None, installed=False, free=SIZE):
-    return ui_packs.pack_view(_pack(), entry, selected, requested, installed, free)
+def _view(
+    entry=None,
+    selected=False,
+    requested=None,
+    installed=False,
+    free=SIZE,
+    update_pending=False,
+    incompatible=False,
+):
+    return ui_packs.pack_view(
+        _pack(),
+        entry,
+        selected,
+        requested,
+        installed,
+        free,
+        update_pending=update_pending,
+        incompatible=incompatible,
+    )
 
 
 # ------------------------------------------------------------ image paths
@@ -241,6 +258,94 @@ def test_installed_without_a_status():
     assert _view(installed=True, free=0).state == "Installed"
 
 
+def test_update_pending_shows_update_action_and_keeps_installed_mark():
+    view = _view(installed=True, update_pending=True, free=0)
+    assert view.state == "Update pending"
+    assert view.actions == (ui_packs.UPDATE, ui_packs.DELETE)
+    assert view.mark == ui_packs.MARK_INSTALLED
+    assert view.question == ui_packs.delete_question(SIZE)
+
+
+def test_incompatible_pack_shows_update_needed_without_installed_mark():
+    view = _view(installed=False, incompatible=True, free=0)
+    assert view.state == "Update needed"
+    assert view.actions == (ui_packs.UPDATE, ui_packs.DELETE)
+    assert view.mark == ui_packs.MARK_NONE
+    assert view.question == ui_packs.delete_question(SIZE)
+
+
+def test_requested_update_on_installed_pack_shows_starting():
+    view = _view(
+        {"state": data_packs.INSTALLED},
+        selected=True,
+        requested=True,
+        installed=True,
+        update_pending=True,
+    )
+    assert view.state == "Starting"
+    assert view.actions == (ui_packs.DELETE,)
+    assert view.question == ui_packs.delete_question(SIZE)
+    assert view.mark == ui_packs.MARK_BUSY
+
+
+def test_read_pack_state_detects_update_pending_and_incompatible(monkeypatch, tmp_path):
+    store_old = tmp_path / "store" / "old"
+    store_new = tmp_path / "store" / "new"
+    store_old.mkdir(parents=True)
+    store_new.mkdir(parents=True)
+    profiles = tmp_path / "profiles"
+    profiles.mkdir()
+    (profiles / "catalog-images").symlink_to(store_old)
+
+    pack_list_file = tmp_path / "packs.json"
+    data_packs.write_json(
+        pack_list_file,
+        {
+            "packs": [
+                {
+                    "name": "catalog-images",
+                    "formatVersion": data_packs.CATALOG_IMAGES.format_version,
+                    "storePath": str(store_new),
+                    "bytes": SIZE,
+                    "narSize": SIZE,
+                    "inFullImage": False,
+                    "shards": [],
+                }
+            ]
+        },
+    )
+    monkeypatch.setattr(data_packs, "PACK_LIST_FILE", pack_list_file)
+    monkeypatch.setattr(data_packs, "PROFILE_DIR", profiles)
+    for name in ("STATUS_FILE", "SELECTION_FILE", "SELECTION_REQUEST_FILE"):
+        monkeypatch.setattr(data_packs, name, tmp_path / f"{name}.json")
+
+    # Compatible old version -> usable, update_pending=True, incompatible=False.
+    data_packs.write_json(
+        store_old / data_packs.PACK_META_FILE,
+        {
+            "name": "catalog-images",
+            "formatVersion": data_packs.CATALOG_IMAGES.format_version,
+        },
+    )
+    state = ui_packs.read_pack_state()
+    assert state.installed == {"catalog-images": True}
+    assert state.update_pending == {"catalog-images": True}
+    assert state.incompatible == {"catalog-images": False}
+
+    # Incompatible old version -> not usable, incompatible=True.
+    data_packs.write_json(
+        store_old / data_packs.PACK_META_FILE,
+        {
+            "name": "catalog-images",
+            "formatVersion": data_packs.CATALOG_IMAGES.format_version + 1,
+        },
+    )
+    state = ui_packs.read_pack_state()
+    assert state.installed == {"catalog-images": False}
+    assert state.update_pending == {"catalog-images": False}
+    assert state.incompatible == {"catalog-images": True}
+
+
 def test_needs_space_from_the_service():
     entry = {"state": data_packs.NEEDS_SPACE, "done": GB, "total": int(4.2 * GB)}
     view = _view(entry, selected=True)
@@ -394,6 +499,17 @@ def test_delete_asks_and_the_focus_starts_on_cancel():
     screen.key_up()
     screen.key_right()
     assert screen.requests == [("catalog-images", False)]
+
+
+def test_right_triggers_update_when_update_pending():
+    screen = _screen(
+        installed={"catalog-images": True},
+        update_pending={"catalog-images": True},
+    )
+    screen.key_right()
+    assert screen._phase == "pack"
+    screen.key_right()
+    assert screen.requests == [("catalog-images", True)]
 
 
 def test_left_goes_back_one_screen():

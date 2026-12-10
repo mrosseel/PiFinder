@@ -35,6 +35,14 @@ in
 pkgs.symlinkJoin {
   name = "pifinder-${manifest.pack}";
   paths = builtins.attrValues shards;
+  # Stamp the pack metadata inside the installed store path so the app checks
+  # the formatVersion of the pack actually behind the profile symlink, not the
+  # one listed in /etc/pifinder/packs.json.
+  postBuild = ''
+    cat > "$out/.pifinder-pack.json" <<'EOF'
+    ${builtins.toJSON { name = manifest.pack; formatVersion = manifest.format_version; }}
+    EOF
+  '';
   passthru = {
     inherit shards;
     # Per shard the NAR hash and the NAR size. The adoption on a migrated

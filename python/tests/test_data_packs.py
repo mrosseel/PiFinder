@@ -129,3 +129,52 @@ def test_write_json_fsyncs_file_and_parent(tmp_path, monkeypatch):
         "catalog-images": {"adopted": 38, "shards": 40}
     }
     assert len(synced) == 2
+
+
+def test_pack_root_checks_installed_format_version(tmp_path):
+    store = tmp_path / "store" / "pack-v1"
+    store.mkdir(parents=True)
+    profiles = tmp_path / "profiles"
+    profiles.mkdir()
+    link = profiles / "catalog-images"
+    link.symlink_to(store)
+
+    # Missing .pifinder-pack.json is rejected even if the folder exists.
+    assert data_packs.installed_format_version(link) is None
+    assert data_packs.pack_root("catalog-images", profile_dir=profiles) is None
+    assert data_packs.installed_store_path("catalog-images", profiles) == str(store)
+
+    # Matching formatVersion makes the installed pack usable.
+    data_packs.write_json(
+        store / data_packs.PACK_META_FILE,
+        {"name": "catalog-images", "formatVersion": CATALOG_IMAGES.format_version},
+    )
+    assert data_packs.installed_format_version(link) == CATALOG_IMAGES.format_version
+    assert data_packs.pack_root("catalog-images", profile_dir=profiles) == link
+
+    # Mismatched formatVersion inside the installed pack is rejected even when
+    # packs.json lists the current formatVersion.
+    data_packs.write_json(
+        store / data_packs.PACK_META_FILE,
+        {
+            "name": "catalog-images",
+            "formatVersion": CATALOG_IMAGES.format_version + 1,
+        },
+    )
+    pack_list = {
+        "catalog-images": data_packs.Pack(
+            name="catalog-images",
+            format_version=CATALOG_IMAGES.format_version,
+            store_path=str(store),
+            bytes=1,
+            nar_size=1,
+            in_full_image=False,
+            shards=(),
+        )
+    }
+    assert (
+        data_packs.pack_root(
+            "catalog-images", pack_list=pack_list, profile_dir=profiles
+        )
+        is None
+    )
