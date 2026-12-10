@@ -740,6 +740,76 @@ class TestConsumeRefreshResult:
         assert ui._checking is True
 
 
+@pytest.mark.unit
+class TestWifiNotice:
+    """In AP mode the screen shows only the WiFi notice."""
+
+    def _ui(self, wifi: str) -> UISoftware:
+        ui = _browse_ui("headless", versions=3)
+        ui._recovery = False
+        ui._local_only = False
+        ui._wifi_mode = wifi
+        ui._read_wifi_mode = lambda: wifi
+        ui._refresh_thread = None
+        ui._selected_version = None
+        return ui
+
+    def test_no_refresh_or_cached_list_in_ap_mode(self):
+        ui = self._ui("AP")
+        with (
+            patch.object(UISoftware, "_start_refresh") as refresh,
+            patch("PiFinder.ui.software._load_cached_manifest") as cached,
+        ):
+            ui.active()
+        refresh.assert_not_called()
+        cached.assert_not_called()
+        assert ui._shows_wifi_notice() is True
+
+    def test_refresh_starts_in_client_mode(self):
+        ui = self._ui("Client")
+        with (
+            patch.object(UISoftware, "_start_refresh") as refresh,
+            patch("PiFinder.ui.software._load_cached_manifest", return_value=None),
+        ):
+            ui.active()
+        refresh.assert_called_once()
+        assert ui._shows_wifi_notice() is False
+
+    def test_keys_do_nothing_behind_the_notice(self):
+        ui = self._ui("AP")
+        ui._phase = "browse"
+        ui._focus = "channel"
+        with (
+            patch.object(UISoftware, "update_software") as install,
+            patch.object(UISoftware, "_start_refresh") as refresh,
+        ):
+            ui.key_down()
+            ui.key_right()
+            ui.key_right()
+            ui.key_up()
+            ui.key_square()
+        install.assert_not_called()
+        refresh.assert_not_called()
+        assert (ui._phase, ui._focus, ui._list_index) == ("browse", "channel", 0)
+
+    def test_notice_is_drawn_in_ap_mode(self):
+        ui = self._ui("AP")
+        ui._phase = "browse"
+        ui.clear_screen = MagicMock()
+        ui.screen_update = MagicMock()
+        with patch.object(UISoftware, "_draw_wifi_warning") as notice:
+            ui.update()
+        notice.assert_called_once()
+
+    def test_local_rollback_list_takes_keys_in_ap_mode(self):
+        ui = self._ui("AP")
+        ui._local_only = True
+        ui._phase = "browse"
+        ui._focus = "channel"
+        ui.key_down()
+        assert ui._focus == "list"
+
+
 def _drawing_ui():
     from types import SimpleNamespace
 
