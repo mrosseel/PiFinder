@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Delete data packs from the pack cache (ADR 0040).
 #
+# Use it only for test packs, before a release uses them. A device of a
+# released system downloads its pack from the bucket, so a pack of a release
+# must stay.
+#
 # You give the packs to delete, as store paths or as their 32-character
 # hashes. The script deletes the narinfo and the NAR file of each pack. It
 # also deletes each shard of the pack that no other pack in the bucket uses.

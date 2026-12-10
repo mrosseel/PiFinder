@@ -3,6 +3,11 @@ name: Delete data packs
 # Manual run: delete data packs from the pack cache (ADR 0040). Only a user
 # with write access can start it.
 #
+# Use it only for test packs: the versions of a pack that you upload while
+# you develop it, before a release uses it. Never delete a pack of a released
+# system. A device that runs that release, or rolls back to it, downloads
+# the pack from the bucket, and a deleted pack cannot be downloaded again.
+#
 # - Give the packs to delete, as store paths or hashes. The run deletes each
 #   pack and each shard of it that no other pack in the bucket uses.
 # - With no pack, the run only lists the packs in the bucket.
@@ -14,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       packs:
-        description: 'Store paths or hashes of the packs to delete, separated by spaces (blank = only list the packs)'
+        description: 'Test packs to delete, as store paths or hashes separated by spaces (blank = only list the packs). Never a pack of a release.'
         required: false
         default: ''
 
