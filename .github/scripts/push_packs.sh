@@ -101,7 +101,7 @@ upload_packs() {
       exit 1
     fi
     nix copy \
-      --to "s3://${BUCKET}?region=${REGION}&compression=zstd&compression-level=19&parallel-compression=true&secret-key=${key}" \
+      --to "s3://${BUCKET}?region=${REGION}&compression=zstd&parallel-compression=true&secret-key=${key}" \
       "$out"
     echo "uploaded ${out} to ${CACHE_URL}"
   done < "$manifest"

@@ -14,10 +14,12 @@ defaults.
 import base64
 import hashlib
 import json
+import math
 import os
 import stat
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, Callable, Dict, List, Optional, Tuple
@@ -423,6 +425,37 @@ def pack_root(
     if fmt is None or not known_format(name, fmt):
         return None
     return root
+
+
+PACK_ROOT_CHECK_SECONDS = 5.0
+
+
+class PackRootCache:
+    """Cached lookup of an installed pack's profile folder, re-checked at
+    most every `interval` seconds so newly installed packs show up without
+    restarting the app."""
+
+    def __init__(
+        self,
+        name: str,
+        interval: float = PACK_ROOT_CHECK_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._name = name
+        self._interval = interval
+        self._clock = clock
+        self._root: Optional[Path] = None
+        self._checked = -math.inf
+
+    def get(self) -> Optional[Path]:
+        now = self._clock()
+        if now - self._checked >= self._interval:
+            self._root = pack_root(self._name, profile_dir=PROFILE_DIR)
+            self._checked = now
+        return self._root
+
+    def clear(self) -> None:
+        self._checked = -math.inf
 
 
 def request_selection(

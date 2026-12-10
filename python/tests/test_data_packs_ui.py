@@ -157,12 +157,13 @@ def test_pack_root_is_read_again_after_the_time_limit(monkeypatch):
             AssertionError("must not reparse packs.json")
         ),
     )
-    monkeypatch.setattr(cat_images.time, "monotonic", lambda: now[0])
-    cache = cat_images._PackRootCache()
+    cache = data_packs.PackRootCache(
+        data_packs.CATALOG_IMAGES.name, clock=lambda: now[0]
+    )
     cache.get()
     cache.get()
     assert len(calls) == 1
-    now[0] += cat_images.PACK_ROOT_CHECK_SECONDS
+    now[0] += data_packs.PACK_ROOT_CHECK_SECONDS
     cache.get()
     assert len(calls) == 2
 
