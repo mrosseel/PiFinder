@@ -399,6 +399,43 @@ def patch_bases(pack: Pack, old_pack: Optional[str]) -> Dict[str, List[str]]:
     return bases
 
 
+def import_staged_shard(target: str, cache: Path) -> bool:
+    """Import one delta-reconstructed shard from `cache` into `/nix/store`.
+
+    Uses `--option substituters file://...` so Nix verifies the signed
+    narinfo against trusted-public-keys without falling back to the network.
+    """
+    url = f"file://{cache}"
+    try:
+        result = nixos_upgrade.command(
+            [
+                "nix",
+                "build",
+                target,
+                "--max-jobs",
+                "0",
+                "--no-link",
+                "--option",
+                "substituters",
+                url,
+            ],
+            check=False,
+            timeout=600,
+        )
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        logger.warning("cannot import staged shard %s: %s", target, exc)
+        return False
+    if result.returncode != 0:
+        logger.warning(
+            "staged shard %s failed import (rc=%d): %s",
+            target,
+            result.returncode,
+            (result.stderr or "").strip()[:200],
+        )
+        return False
+    return True
+
+
 def _activate_pack(pack: Pack, status: Status) -> bool:
     name = pack.name
     try:
@@ -443,16 +480,22 @@ def install(pack: Pack, status: Status) -> bool:
             estimate.paths,
             pack_caches(),
             progress=lambda step, done, total: status.set(
-                name, data_packs.CHECKING, done, total, unit="paths"
+                name,
+                data_packs.INSTALLING if step == "applying" else data_packs.CHECKING,
+                done,
+                total,
+                unit="paths",
             ),
             bases=bases,
             work_root=delta_updates.WORK_ROOT / "packs",
+            on_staged=import_staged_shard,
+            max_workers=1,
         )
-        if staged.url and nixos_upgrade.free_bytes() < needed:
-            logger.warning("%s: no space for the build next to the patches", name)
-            staged.cleanup()
-            staged = delta_updates.StagedCache()
     try:
+        if staged.imported > 0:
+            refreshed = missing_estimate(pack)
+            if refreshed is not None:
+                estimate = refreshed
         rc = nixos_upgrade.run_build(
             pack.store_path,
             estimate,

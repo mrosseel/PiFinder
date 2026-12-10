@@ -321,6 +321,71 @@ def test_install_fast_paths_already_valid_store_path(monkeypatch):
     assert status.packs["test-pack"]["state"] == data_packs.INSTALLED
 
 
+def test_import_staged_shard_uses_local_substituter_with_sig_check(
+    monkeypatch, tmp_path
+):
+    calls = []
+
+    def fake_cmd(args, **_kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(nixos_upgrade, "command", fake_cmd)
+
+    assert pack_service.import_staged_shard(NEW_A, tmp_path)
+    assert calls == [
+        [
+            "nix",
+            "build",
+            NEW_A,
+            "--max-jobs",
+            "0",
+            "--no-link",
+            "--option",
+            "substituters",
+            f"file://{tmp_path}",
+        ]
+    ]
+
+
+def test_install_imports_patched_shards_and_refreshes_estimate(monkeypatch):
+    monkeypatch.setattr(pack_service, "profile_target", lambda name: V1)
+    monkeypatch.setattr(
+        pack_service, "references", lambda path: [OLD_A, SAME_B] if path == V1 else []
+    )
+    estimates = iter(
+        [
+            nixos_upgrade.DownloadEstimate((V2, NEW_A), 1000),
+            nixos_upgrade.DownloadEstimate((V2,), 0),
+        ]
+    )
+    monkeypatch.setattr(pack_service, "missing_estimate", lambda pack: next(estimates))
+    monkeypatch.setattr(nixos_upgrade, "free_bytes", lambda *_a: 10**12)
+    prefetch_kwargs = {}
+
+    def fake_prefetch(*_a, **kwargs):
+        prefetch_kwargs.update(kwargs)
+        return pack_service.delta_updates.StagedCache(imported=1, imported_bytes=1000)
+
+    monkeypatch.setattr(pack_service.delta_updates, "prefetch_deltas", fake_prefetch)
+    seen_build = []
+
+    def fake_build(store_path, estimate, **kwargs):
+        seen_build.append((store_path, estimate, kwargs))
+        return 0
+
+    monkeypatch.setattr(nixos_upgrade, "run_build", fake_build)
+    monkeypatch.setattr(pack_service, "set_profile", lambda name, path: None)
+    status = pack_service.Status()
+
+    assert pack_service.install(_pack(), status)
+    assert prefetch_kwargs["on_staged"] is pack_service.import_staged_shard
+    assert prefetch_kwargs["max_workers"] == 1
+    assert len(seen_build) == 1
+    assert seen_build[0][1] == nixos_upgrade.DownloadEstimate((V2,), 0)
+    assert seen_build[0][2]["substituter"] is None
+
+
 def test_install_sets_the_profile_after_the_build(monkeypatch):
     monkeypatch.setattr(pack_service, "profile_target", lambda name: None)
     monkeypatch.setattr(
