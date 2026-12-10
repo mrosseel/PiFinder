@@ -821,8 +821,48 @@ def _drawing_ui():
     font = SimpleNamespace(font=ImageFont.load_default())
     ui.fonts = SimpleNamespace(bold=font, base=font, large=font)
     ui.colors = SimpleNamespace(get=lambda v: (v, 0, 0))
-    ui.display_class = SimpleNamespace(titlebar_height=16)
+    ui.display_class = SimpleNamespace(titlebar_height=16, resX=128)
     return ui
+
+
+def _display_ui(display_name: str) -> UISoftware:
+    """A UISoftware that draws on a blank screen of a real display class."""
+    display = get_display(display_name)
+    ui = UISoftware.__new__(UISoftware)
+    ui.display_class = display
+    ui.colors = display.colors
+    ui.fonts = display.fonts
+    ui.screen = Image.new("RGB", display.resolution)
+    ui.draw = ImageDraw.Draw(ui.screen)
+    return ui
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("display_name", ["headless", "headless_176", "headless_320"])
+def test_separator_spans_the_screen(display_name):
+    ui = _display_ui(display_name)
+    ui._draw_separator(40)
+    assert ui.screen.getbbox() == (0, 40, ui.display_class.resX, 41)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("display_name", ["headless", "headless_176", "headless_320"])
+def test_progress_bar_spans_the_screen(display_name):
+    ui = _display_ui(display_name)
+    progress = {
+        "phase": "downloading",
+        "done": 9 << 20,
+        "total": 9 << 20,
+        "unit": "bytes",
+        "percent": 100,
+    }
+    with patch(
+        "PiFinder.ui.software.sys_utils.get_upgrade_progress", return_value=progress
+    ):
+        ui._draw_upgrading()
+    _left, _top, right, _bottom = ui.screen.getbbox()
+    # The bar has a 4 px margin on each side.
+    assert right == ui.display_class.resX - 3
 
 
 @pytest.mark.unit
