@@ -98,7 +98,17 @@ jobs:
           fi
           echo "store_path=$STORE_PATH" >> "$GITHUB_OUTPUT"
 
-      # Data packs go to the pack cache, a public S3 bucket (ADR 0040).
+      # Data packs go to the pack cache, a public S3 bucket (ADR 0040). The
+      # upload script holds the pack cache secrets, so it comes from this
+      # repository at the commit of this workflow, not from the source
+      # checkout. The source can be another repository (source_repository).
+      - name: Check out the trusted upload script
+        uses: actions/checkout@v4
+        with:
+          path: .trusted-ci
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
       - name: Upload data packs to the pack cache
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.PACKS_AWS_ACCESS_KEY_ID }}
@@ -106,7 +116,7 @@ jobs:
           PACKS_SIGNING_KEY: ${{ secrets.PACKS_SIGNING_KEY }}
         run: |
           if [ -n "$PACKS_SIGNING_KEY" ] && [ -n "$AWS_ACCESS_KEY_ID" ]; then
-            .github/scripts/push_packs.sh
+            .trusted-ci/.github/scripts/push_packs.sh
           else
             echo "::warning::No pack cache secrets: the data packs are not uploaded"
           fi
@@ -205,7 +215,17 @@ jobs:
           fi
           echo "store_path=$STORE_PATH" >> "$GITHUB_OUTPUT"
 
-      # Data packs go to the pack cache, a public S3 bucket (ADR 0040).
+      # Data packs go to the pack cache, a public S3 bucket (ADR 0040). The
+      # upload script holds the pack cache secrets, so it comes from this
+      # repository at the commit of this workflow, not from the source
+      # checkout. The source can be another repository (source_repository).
+      - name: Check out the trusted upload script
+        uses: actions/checkout@v4
+        with:
+          path: .trusted-ci
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
       - name: Upload data packs to the pack cache
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.PACKS_AWS_ACCESS_KEY_ID }}
@@ -213,7 +233,7 @@ jobs:
           PACKS_SIGNING_KEY: ${{ secrets.PACKS_SIGNING_KEY }}
         run: |
           if [ -n "$PACKS_SIGNING_KEY" ] && [ -n "$AWS_ACCESS_KEY_ID" ]; then
-            .github/scripts/push_packs.sh
+            .trusted-ci/.github/scripts/push_packs.sh
           else
             echo "::warning::No pack cache secrets: the data packs are not uploaded"
           fi
