@@ -363,8 +363,8 @@ jobs:
       always() &&
       (needs.build-hosted.result == 'success' || needs.build-native.result == 'success')
     runs-on: ubuntu-latest
-    # The image bucket accepts only the OIDC token of this environment, and
-    # the environment accepts only runs from main.
+    # The image bucket for the full image accepts only the OIDC token of
+    # this environment, and the environment accepts only runs from main.
     environment: release-images
     permissions:
       contents: write
@@ -496,20 +496,24 @@ jobs:
               sha256sum "$f" > "$f.sha256"
             done )
 
-      # The SD images go to the image bucket, before the tag and the
+      # The full image goes to the image bucket, before the tag and the
       # release: a failed upload then publishes nothing, and a new run can
-      # start clean. CloudFront serves the bucket at
-      # https://ddbeeedxfpnp0.cloudfront.net/software/. The names follow the
+      # start clean. The lean image stays a release asset only, because a
+      # GitHub download is free and a CloudFront download is not.
+      # CloudFront serves the bucket at
+      # https://ddbeeedxfpnp0.cloudfront.net/software/. The name follows the
       # 2.6.x images. S3 removes an image in software/beta/ 60 days after
       # the upload.
       - name: AWS credentials for the image bucket
+        if: inputs.full_image
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.RELEASE_IMAGES_ROLE_ARN }}
           aws-region: us-west-1
           role-duration-seconds: 7200
 
-      - name: Upload the SD images to the image bucket
+      - name: Upload the full SD image to the image bucket
+        if: inputs.full_image
         env:
           TYPE: ${{ inputs.type }}
         run: |
@@ -519,21 +523,15 @@ jobs:
           if [ "$TYPE" = beta ]; then
             PREFIX="software/beta/"
           fi
-          mkdir -p s3
-          ln "release/pifinder-${TAG}.img.zst" "s3/PiFinder_${V}.img.zst"
-          if [ -f "full/pifinder-full-${TAG}.img.zst" ]; then
-            ln "full/pifinder-full-${TAG}.img.zst" "s3/PiFinder_${V}_full.img.zst"
-          fi
-          cd s3
-          echo "### SD images" >> "$GITHUB_STEP_SUMMARY"
-          for f in PiFinder_*.img.zst; do
-            # The checksum file names the file as it is in the bucket.
-            sha256sum "$f" > "$f.sha256"
-            # The image goes first, so a checksum file always has its image.
-            aws s3 cp --no-progress "$f" "s3://pifinder-images/${PREFIX}$f"
-            aws s3 cp --no-progress "$f.sha256" "s3://pifinder-images/${PREFIX}$f.sha256"
-            echo "- https://ddbeeedxfpnp0.cloudfront.net/${PREFIX}$f" >> "$GITHUB_STEP_SUMMARY"
-          done
+          F="PiFinder_${V}_full.img.zst"
+          cd full
+          mv "pifinder-full-${TAG}.img.zst" "$F"
+          # The checksum file names the file as it is in the bucket.
+          sha256sum "$F" > "$F.sha256"
+          # The image goes first, so a checksum file always has its image.
+          aws s3 cp --no-progress "$F" "s3://pifinder-images/${PREFIX}$F"
+          aws s3 cp --no-progress "$F.sha256" "s3://pifinder-images/${PREFIX}$F.sha256"
+          echo "Full SD image: https://ddbeeedxfpnp0.cloudfront.net/${PREFIX}$F" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Tag release source commit
         # Only when building this repo. A fork source_repository has a different
