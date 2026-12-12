@@ -1,6 +1,6 @@
 from typing import Any
 from PiFinder.obj_types import OBJ_TYPES
-from PiFinder.catalog_names import catalog_menu_items
+from PiFinder.catalog_names import SATELLITES, catalog_menu_items
 from PiFinder.ui.timeentry import UITimeEntry
 from PiFinder.ui.text_menu import UITextMenu
 from PiFinder.ui.object_list import UIObjectList
@@ -22,8 +22,10 @@ from PiFinder.ui.obs_list import UIObsList
 from PiFinder.ui.locationentry import UILocationEntry
 from PiFinder.ui.radec_entry import UIRADecEntry
 from PiFinder.ui.telemetry_list import UITelemetryList
+from PiFinder.ui.lm_entry import UILMEntry
 import PiFinder.ui.callbacks as callbacks
-from PiFinder import indi_drivers
+from PiFinder import indi_drivers, mount_settings, track_rates
+import PiFinder.ui.sat_groups as sat_groups
 
 
 # override locally the gettext marker function, i.e. the strings are not translated on load, but extracted. CHECK END OF FILE
@@ -38,6 +40,18 @@ s = _("Language: fr")
 s = _("Language: zh")
 s = s
 del s
+
+
+# Glyph-shape options for the obj-chart mark (sets obj_chart_crosshair_style).
+# Copy per use site (dict(d)) so each submenu gets its own item objects.
+_OBJ_CHART_SHAPE_ITEMS = [
+    {"name": _("Simple"), "value": "simple"},
+    {"name": _("Circle"), "value": "circle"},
+    {"name": _("Bullseye"), "value": "bullseye"},
+    {"name": _("Brackets"), "value": "brackets"},
+    {"name": _("Dots"), "value": "dots"},
+    {"name": _("Cross"), "value": "cross"},
+]
 
 # Experimental > Mount Control. The mount list comes from the installed INDI
 # driver files, grouped by manufacturer.
@@ -91,6 +105,35 @@ _mount_control_menu = {
             "items": [
                 {"name": _("Eyepiece view"), "value": "eyepiece"},
                 {"name": _("Compass"), "value": "compass"},
+            ],
+        },
+        {
+            # Auto: the lunar rate for the Moon, sidereal for the rest.
+            "name": _("Track Rate"),
+            "class": UITextMenu,
+            "select": "single",
+            "config_option": track_rates.OPTION,
+            "post_callback": callbacks.mount_track_rate_changed,
+            "items": [
+                {"name": _("Auto"), "value": "auto"},
+                {"name": _("Sidereal"), "value": "sidereal"},
+                {"name": _("Lunar"), "value": "lunar"},
+                {"name": _("Solar"), "value": "solar"},
+            ],
+        },
+        {
+            # The longest wait of a satellite follow at its meet point.
+            "name": _("Max wait"),
+            "class": UITextMenu,
+            "select": "single",
+            "config_option": mount_settings.MAX_WAIT_OPTION,
+            "post_callback": callbacks.mount_settings_changed,
+            "items": [
+                {
+                    "name": f"{minutes // 60} h" if minutes >= 60 else f"{minutes} min",
+                    "value": minutes,
+                }
+                for minutes in mount_settings.MAX_WAIT_CHOICES_MIN
             ],
         },
         {
@@ -149,6 +192,33 @@ _mount_control_menu = {
 }
 
 
+# Objects > By Catalog > Satellites... > Sat groups.
+_SAT_GROUPS_ITEM = {
+    "name": _("Sat groups"),
+    "class": UITextMenu,
+    "select": "multi",
+    "label": "sat_groups",
+    "values_callback": sat_groups.selected_groups,
+    "toggle_callback": sat_groups.toggle_group,
+    "update_callback": sat_groups.show_next_message,
+    "items": [
+        {
+            "name": _("Update now"),
+            "callback": sat_groups.update_now,
+        }
+    ]
+    + sat_groups.menu_items(),
+}
+
+
+def _with_sat_groups(items: list[dict]) -> list[dict]:
+    """Add Sat groups to the Satellites... submenu of Objects > By Catalog."""
+    for item in items:
+        if item["name"] == SATELLITES:
+            item["items"].append(_SAT_GROUPS_ITEM)
+    return items
+
+
 pifinder_menu = {
     "name": "PiFinder",
     "class": UITextMenu,
@@ -204,9 +274,11 @@ pifinder_menu = {
                     "select": "single",
                     # Items come from the catalog name table, the same source
                     # as Set Filters > Catalogs.
-                    "items": catalog_menu_items(
-                        {"class": UIObjectList, "objects": "catalog"},
-                        {"class": UITextMenu, "select": "single"},
+                    "items": _with_sat_groups(
+                        catalog_menu_items(
+                            {"class": UIObjectList, "objects": "catalog"},
+                            {"class": UITextMenu, "select": "single"},
+                        )
                     ),
                 },
                 {
@@ -775,6 +847,150 @@ pifinder_menu = {
                                 {
                                     "name": _("Off"),
                                     "value": False,
+                                },
+                            ],
+                        },
+                    ],
+                },
+                {
+                    "name": _("Obj Chart..."),
+                    "class": UITextMenu,
+                    "select": "single",
+                    "label": "obj_chart_settings",
+                    "items": [
+                        {
+                            "name": _("Mark"),
+                            "class": UITextMenu,
+                            "select": "single",
+                            "label": "obj_chart_mark",
+                            "config_option": "obj_chart_mark_source",
+                            "items": [
+                                {
+                                    "name": _("Standard"),
+                                    "value": "standard",
+                                },
+                                {
+                                    "name": _("Fallback"),
+                                    "value": "fallback",
+                                    "class": UITextMenu,
+                                    "select": "single",
+                                    "label": "obj_chart_mark_fallback",
+                                    "config_option": "obj_chart_crosshair_style",
+                                    "pre_callback": callbacks.set_obj_chart_mark_fallback,
+                                    "items": [dict(d) for d in _OBJ_CHART_SHAPE_ITEMS],
+                                },
+                                {
+                                    "name": _("Custom"),
+                                    "value": "custom",
+                                    "class": UITextMenu,
+                                    "select": "single",
+                                    "label": "obj_chart_mark_custom",
+                                    "config_option": "obj_chart_crosshair_style",
+                                    "pre_callback": callbacks.set_obj_chart_mark_custom,
+                                    "items": [dict(d) for d in _OBJ_CHART_SHAPE_ITEMS],
+                                },
+                            ],
+                        },
+                        {
+                            "name": _("Anim"),
+                            "class": UITextMenu,
+                            "select": "single",
+                            "label": "obj_chart_crosshair",
+                            "config_option": "obj_chart_crosshair",
+                            "items": [
+                                {
+                                    "name": _("Off"),
+                                    "value": "off",
+                                },
+                                {
+                                    "name": _("On"),
+                                    "value": "on",
+                                },
+                                {
+                                    "name": _("Pulse"),
+                                    "value": "pulse",
+                                },
+                                {
+                                    "name": _("Fade"),
+                                    "value": "fade",
+                                },
+                            ],
+                        },
+                        {
+                            "name": _("Style"),
+                            "class": UITextMenu,
+                            "select": "single",
+                            "label": "obj_chart_style",
+                            "config_option": "obj_chart_crosshair_style",
+                            "items": [
+                                {
+                                    "name": _("Simple"),
+                                    "value": "simple",
+                                },
+                                {
+                                    "name": _("Circle"),
+                                    "value": "circle",
+                                },
+                                {
+                                    "name": _("Bullseye"),
+                                    "value": "bullseye",
+                                },
+                                {
+                                    "name": _("Brackets"),
+                                    "value": "brackets",
+                                },
+                                {
+                                    "name": _("Dots"),
+                                    "value": "dots",
+                                },
+                                {
+                                    "name": _("Cross"),
+                                    "value": "cross",
+                                },
+                            ],
+                        },
+                        {
+                            "name": _("Speed"),
+                            "class": UITextMenu,
+                            "select": "single",
+                            "label": "obj_chart_speed",
+                            "config_option": "obj_chart_crosshair_speed",
+                            "items": [
+                                {
+                                    "name": _("Fast (1s)"),
+                                    "value": "1.0",
+                                },
+                                {
+                                    "name": _("Medium (2s)"),
+                                    "value": "2.0",
+                                },
+                                {
+                                    "name": _("Slow (3s)"),
+                                    "value": "3.0",
+                                },
+                                {
+                                    "name": _("Very Slow (4s)"),
+                                    "value": "4.0",
+                                },
+                            ],
+                        },
+                        {
+                            "name": _("Set LM"),
+                            "class": UITextMenu,
+                            "select": "single",
+                            "label": "obj_chart_lm",
+                            "config_option": "obj_chart_lm_mode",
+                            "items": [
+                                {
+                                    "name": _("Auto"),
+                                    "value": "auto",
+                                },
+                                {
+                                    "name": _("Fixed"),
+                                    "value": "fixed",
+                                    "class": UILMEntry,
+                                    "mode": "lm_entry",
+                                    "config_option": "obj_chart_lm_fixed",
                                 },
                             ],
                         },
