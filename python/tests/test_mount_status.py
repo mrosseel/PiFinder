@@ -8,6 +8,7 @@ import pytest
 
 from PiFinder.mountcontrol_interface import (
     STATUS_HEARTBEAT_S,
+    STATUS_POSITION_PERIOD_S,
     MountControlBase,
     MountControlPhases,
     angular_distance,
@@ -106,6 +107,29 @@ def test_publish_rules(monkeypatch):
     clock[0] += STATUS_HEARTBEAT_S
     mount.publish_status()
     assert publish.call_count == 4
+
+
+def test_position_is_in_the_status_and_written_on_a_move(monkeypatch):
+    mount = _mount()
+    clock = [100.0]
+    monkeypatch.setattr("PiFinder.mountcontrol_interface.time.time", lambda: clock[0])
+    publish = mount.shared_state.set_mount_status
+    mount.state = MountControlPhases.MOUNT_TRACKING
+    mount.current_ra, mount.current_dec = 10.0, 20.0
+    mount.publish_status()
+    assert publish.call_count == 1
+    status = publish.call_args.args[0]
+    assert (status.ra_deg, status.dec_deg) == (10.0, 20.0)
+    # A move without a target (an arrow key): the position alone changes,
+    # and goes out at most every STATUS_POSITION_PERIOD_S.
+    mount.current_ra = 10.5
+    clock[0] += STATUS_POSITION_PERIOD_S / 2
+    mount.publish_status()
+    assert publish.call_count == 1
+    clock[0] += STATUS_POSITION_PERIOD_S
+    mount.publish_status()
+    assert publish.call_count == 2
+    assert publish.call_args.args[0].ra_deg == 10.5
 
 
 def test_snapshot_slot():

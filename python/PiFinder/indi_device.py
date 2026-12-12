@@ -45,6 +45,11 @@ _RECV_SIZE = 65536
 # A goto shows Busy at least this long, because the mount process needs
 # some time to publish the new phase.
 GOTO_BUSY_MIN_S = 3.0
+# Plate solving stops while the mount moves, so the position from the last
+# solve stays behind. When the mount reports that it moved more than this
+# since that solve, the position is the mount position with the offset of
+# the last solve (solve minus mount), until the next solve.
+MOUNT_MOVED_DEG = 0.05
 # A client Align (a sync) is a PiFinder alignment: the eyepiece is on the
 # object. The object must be near the camera center, else the user aligned
 # on the wrong object. The camera field of view is about 10 degrees.
@@ -153,6 +158,11 @@ class IndiDevice:
         self._tracking_sent: Optional[bool] = None
         self._position_sent: Optional[tuple] = None
         self._position_time = 0.0
+        # Solve minus mount (RA, Dec in degrees, of date), the mount position
+        # at that solve, and the solve time.
+        self._mount_offset: Optional[tuple[float, float]] = None
+        self._offset_mount: Optional[tuple[float, float]] = None
+        self._offset_solve: object = None
         main = "Main Control"
         site = "Site Management"
         self.vectors: dict[str, Vector] = {
@@ -489,20 +499,64 @@ class IndiDevice:
                 return "Alert"
         return "Ok" if has_pointing else "Idle"
 
+    def _mount_position(self) -> Optional[tuple[float, float]]:
+        """The mount position of date in degrees, or None."""
+        status = self._mount_status()
+        if status is None or status.ra_deg is None or status.dec_deg is None:
+            return None
+        return float(status.ra_deg), float(status.dec_deg)
+
+    def _learn_offset(self, solution, solve: tuple[float, float]) -> None:
+        """Keep solve minus mount from a new solve while the mount stands
+        still."""
+        mount = self._mount_position()
+        status = self._mount_status()
+        if mount is None or status is None or status.phase in _MOVING_PHASES:
+            return
+        solve_time = getattr(solution, "last_solve_success", None)
+        if solve_time == self._offset_solve and self._offset_mount is not None:
+            return
+        self._offset_solve = solve_time
+        self._mount_offset = (
+            (solve[0] - mount[0] + 180.0) % 360.0 - 180.0,
+            solve[1] - mount[1],
+        )
+        self._offset_mount = mount
+
+    def _shown_position(
+        self, solve: Optional[tuple[float, float]]
+    ) -> Optional[tuple[float, float]]:
+        """The position for the clients: the solve, or the mount position
+        with the solve offset after the mount moved."""
+        mount = self._mount_position()
+        if mount is not None and self._mount_offset is not None:
+            assert self._offset_mount is not None
+            if angular_distance(*mount, *self._offset_mount) > MOUNT_MOVED_DEG:
+                d_ra, d_dec = self._mount_offset
+                dec = max(-90.0, min(90.0, mount[1] + d_dec))
+                return (mount[0] + d_ra) % 360.0, dec
+        if solve is not None:
+            return solve
+        # No solve yet: the mount's own position.
+        return mount
+
     def _refresh(self) -> None:
-        """Copy the plate solve, location and time into the vectors."""
+        """Copy the position, location and time into the vectors."""
         position = self.vectors["EQUATORIAL_EOD_COORD"]
         solution = self.shared_state.solution()
         dt = self.shared_state.datetime()
-        has_pointing = bool(solution and dt and solution.has_pointing())
-        if has_pointing:
+        solve = None
+        if solution and dt and solution.has_pointing():
             estimate = solution.pointing.aligned.estimate
-            ra_deg, dec_deg = calc_utils.j2000_to_jnow(
+            solve = calc_utils.j2000_to_jnow(
                 float(estimate.RA), float(estimate.Dec), dt
             )
-            position.values["RA"] = ra_deg / 15.0
-            position.values["DEC"] = dec_deg
-        position.state = self._position_state(has_pointing)
+            self._learn_offset(solution, solve)
+        shown = self._shown_position(solve)
+        if shown is not None:
+            position.values["RA"] = shown[0] / 15.0
+            position.values["DEC"] = shown[1]
+        position.state = self._position_state(shown is not None)
 
         tracking = self.vectors["TELESCOPE_TRACK_STATE"]
         on = self._mount_connected()
