@@ -40,7 +40,7 @@ Devices also use `cache.nixos.org` for paths that nixpkgs builds.
 | `PiFinder_X.Y.Z[-beta].img.zst` | Image bucket (`software/` or `software/beta/`), with a `.sha256` file | The same lean image, for the link in the release notes. |
 | `PiFinder_X.Y.Z[-beta]_full.img.zst` | Image bucket (`software/` or `software/beta/`), with a `.sha256` file | Only when the run sets `full_image`. The image has the data packs, so it is larger than the 2 GiB limit of a release file. |
 | `pifinder-migration-vX.Y.Z[-beta].tar.zst` | Release asset | Pi OS 2.6.4, once. Only when `new_migration_tarball` is on. |
-| Git tag `vX.Y.Z[-beta]` | `brickbots/PiFinder`, on the built source commit | The workflow makes it, also for a source in `mrosseel/PiFinder`. Tag by hand only after a `Could not tag` warning. |
+| Git tag `vX.Y.Z[-beta]` | `brickbots/PiFinder`, on the built source commit | The workflow makes it, also for a source in `mrosseel/PiFinder`. For a fork source it uses the release-tag GitHub App (see below). |
 
 ## Release rules
 
@@ -134,9 +134,27 @@ Then check:
 
 4. The `.sha256` URL of the tarball returns 200. For some minutes after a
    publish, GitHub can return 504 for a new asset.
-5. The tag is on the built source commit. If the run log has the warning
-   `Could not tag`, the tag is on the head of the default branch. Then move
-   the tag by hand to the commit that the run built.
+5. The tag is on the built source commit. If the workflow cannot make the
+   tag, the run stops before the release.
+
+### The release-tag GitHub App
+
+For a source in `mrosseel/PiFinder`, the workflow tags the fork commit in
+`brickbots/PiFinder`. `GITHUB_TOKEN` cannot do this: the fork commit has
+workflow files that `brickbots/PiFinder` does not have, and GitHub then
+requires the `workflows` permission, which `GITHUB_TOKEN` never gets. A
+GitHub App gives the workflow a token with that permission.
+
+Set it up once, as an owner of `brickbots/PiFinder`:
+
+1. Make a GitHub App (Settings > Developer settings > GitHub Apps). It needs
+   no webhook. Repository permissions: **Contents** read and write,
+   **Workflows** read and write.
+2. Install the app on `brickbots/PiFinder` only.
+3. Make a private key for the app.
+4. In the `release-images` environment, add the variable
+   `RELEASE_TAG_APP_ID` (the App ID) and the secret `RELEASE_TAG_APP_KEY`
+   (the private key file).
 
 ## The migration from Pi OS
 
