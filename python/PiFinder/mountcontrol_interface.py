@@ -131,6 +131,9 @@ class MountDirectionsEquatorial(MountDirections):
 # changes, at most this often when only the distance changes, and at least
 # this often as a sign of life.
 STATUS_DISTANCE_PERIOD_S = 1.0
+# At most this often when only the mount position changes: the SkySafari
+# cursor follows the mount while plate solving cannot (indi_device.py).
+STATUS_POSITION_PERIOD_S = 0.5
 # A continuous move (a held arrow) stops after this time, if the release
 # never comes.
 MAX_MOTION_S = 30.0
@@ -272,6 +275,7 @@ class MountControlBase:
         # The last status written to the shared state (publish_status).
         self._status_key: Optional[tuple] = None
         self._status_distance: Optional[float] = None
+        self._status_position: tuple = (None, None)
         self._status_written: float = 0.0
 
         # Drift compensation data structures
@@ -728,6 +732,8 @@ class MountControlBase:
             model=self.status_model(),
             updated=time.time() if now is None else now,
             error=self._last_error,
+            ra_deg=self.current_ra,
+            dec_deg=self.current_dec,
         )
 
     def publish_status(self) -> None:
@@ -738,15 +744,19 @@ class MountControlBase:
         key = (status.phase, status.text, status.step_deg, status.model, status.error)
         age = now - self._status_written
         distance_changed = status.distance_deg != self._status_distance
+        position = (status.ra_deg, status.dec_deg)
+        position_changed = position != self._status_position
         if (
             key == self._status_key
             and not (distance_changed and age >= STATUS_DISTANCE_PERIOD_S)
+            and not (position_changed and age >= STATUS_POSITION_PERIOD_S)
             and age < STATUS_HEARTBEAT_S
         ):
             return
         self.shared_state.set_mount_status(status)
         self._status_key = key
         self._status_distance = status.distance_deg
+        self._status_position = position
         self._status_written = now
 
     def warn(self, text: str) -> None:

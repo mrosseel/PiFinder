@@ -42,7 +42,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional, Union
 
-from PiFinder import calc_utils
+from PiFinder import calc_utils, indi_drivers
 from PiFinder.indi_client import TELESCOPE_INTERFACE, IndiClient, IndiProperty
 from PiFinder.state import Location
 from PiFinder.types.positioning import (
@@ -71,7 +71,7 @@ class SkySimSettings:
     roll_deg: float = 0.0
     seed: Optional[int] = None
     indi_host: str = "localhost"
-    indi_port: int = 7624
+    indi_port: int = dataclasses.field(default_factory=indi_drivers.server_port)
     events: list = dataclasses.field(default_factory=list)
 
     @classmethod

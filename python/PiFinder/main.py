@@ -34,9 +34,11 @@ from multiprocessing.managers import BaseManager
 
 import PiFinder.i18n  # noqa: F401
 from PiFinder import config
+from PiFinder import goto_target
 from PiFinder import utils
 from PiFinder import timez
 from PiFinder import keyboard_interface
+from PiFinder import mount_network
 from PiFinder import lazy_import
 import PiFinder.sound as sound
 from PiFinder.types.sound import Earcon, SetVolume
@@ -80,6 +82,8 @@ run_web_server = lazy_import.lazy_function("PiFinder.server", "run_server")
 run_solver = lazy_import.lazy_function("PiFinder.solver", "solver")
 run_pos_server = lazy_import.lazy_function("PiFinder.pos_server", "run_server")
 run_mount_control = lazy_import.lazy_function("PiFinder.mountcontrol_indi", "run")
+run_indi_device = lazy_import.lazy_function("PiFinder.indi_device", "run")
+align_on_radec = lazy_import.lazy_function("PiFinder.ui.align", "align_on_radec")
 
 # The UI uses these modules only after it shows the first screen.
 UI_PRELOAD_MODULES = [
@@ -561,6 +565,7 @@ def main(
     battery_logqueue: Queue = log_helper.get_queue()
     sound_logqueue: Queue = log_helper.get_queue()
     mountcontrol_logqueue: Queue = log_helper.get_queue()
+    indidevice_logqueue: Queue = log_helper.get_queue()
 
     # Refuse to start if another instance is already running. A second copy
     # would otherwise boot and let its subsystems (web/pos-server ports, cedar
@@ -596,6 +601,9 @@ def main(
         "mountcontrol": mountcontrol_queue,
     }
     cfg = config.Config()
+
+    # Advanced > Mount Network: the firewall follows the marker file.
+    mount_network.set_mount_network(cfg.get_option("mount_network"))
 
     # init screen
     screen_brightness = cfg.get_option("display_brightness")
@@ -855,6 +863,17 @@ def main(
         )
         mountcontrol_process.start()
 
+        # The PiFinder INDI device for INDI clients such as SkySafari 7.
+        console.write("  INDI Device")
+        logger.info("  INDI Device")
+        console.update()
+        indidevice_process = Process(
+            name="IndiDevice",
+            target=run_indi_device,
+            args=(shared_state, mountcontrol_queue, ui_queue, indidevice_logqueue),
+        )
+        indidevice_process.start()
+
         # Initialize Catalogs
         console.write("   Catalogs")
         logger.info("   Catalogs")
@@ -878,6 +897,8 @@ def main(
         _new_filter = CatalogFilter(shared_state=CurrentSnapshot())
         _new_filter.load_from_config(cfg)
         catalogs.set_catalog_filter(_new_filter)
+        # The number of the last GoTo target with no catalog object.
+        push_sequence = 0
         console.write("   Menus")
         console.update()
 
@@ -1079,7 +1100,36 @@ def main(
                 if ui_command == "set_brightness":
                     set_brightness(screen_brightness, cfg)
                 elif ui_command == "push_object":
+                    # Another process put an object on the recent list (the
+                    # satellite page of the web interface): show it.
                     menu_manager.jump_to_label("recent")
+                elif isinstance(ui_command, tuple) and ui_command[0] == "push_target":
+                    # A GoTo from a planetarium app (pos_server, indi_device):
+                    # show the catalog object at the J2000 position.
+                    _command, push_ra, push_dec = ui_command
+                    push_sequence += 1
+                    pushed = goto_target.target_object(
+                        catalogs,
+                        push_ra,
+                        push_dec,
+                        push_sequence,
+                        lookup=cfg.get_option("goto_name_lookup"),
+                    )
+                    logger.info("GoTo target: %s", pushed.display_name)
+                    shared_state.ui_state().add_recent(pushed)
+                    shared_state.ui_state().set_new_pushto(True)
+                    menu_manager.jump_to_label("recent")
+                elif (
+                    isinstance(ui_command, tuple) and ui_command[0] == "align_on_radec"
+                ):
+                    # An Align from an INDI client such as SkySafari (indi_device).
+                    _command, align_ra, align_dec = ui_command
+                    if align_on_radec(
+                        align_ra, align_dec, command_queues, cfg, shared_state
+                    ):
+                        menu_manager.message(_("Aligned!"), 1)
+                    else:
+                        menu_manager.message(_("Alignment failed"), 2)
                 elif ui_command == "reload_config":
                     cfg.load_config()
                     mountcontrol_queue.put({"type": "reload_config"})
@@ -1389,6 +1439,9 @@ def main(
             if mountcontrol_process.is_alive():
                 mountcontrol_process.terminate()
                 mountcontrol_process.join()
+
+            logger.info("\tINDI Device...")
+            indidevice_process.terminate()
 
             logger.info("\tGPS...")
             gps_process.terminate()

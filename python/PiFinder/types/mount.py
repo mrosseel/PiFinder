@@ -25,6 +25,9 @@ class MountStatus:
     translated by the mount process. ``distance_deg`` is the angle from the
     mount position to the goto target, or None without a target. ``error``
     is the last fault ("Mount not found"), empty after a good init.
+
+    ``ra_deg`` and ``dec_deg`` are the mount position of date, or None
+    before the first report.
     """
 
     phase: str
@@ -34,6 +37,8 @@ class MountStatus:
     model: str
     updated: float
     error: str = ""
+    ra_deg: Optional[float] = None
+    dec_deg: Optional[float] = None
 
     def is_stale(self, now: Optional[float] = None) -> bool:
         now = time.time() if now is None else now
