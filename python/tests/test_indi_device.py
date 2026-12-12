@@ -11,6 +11,7 @@ import socket
 import threading
 import xml.etree.ElementTree as ET
 from queue import Queue
+from typing import Optional
 from unittest.mock import MagicMock
 
 import pytest
@@ -33,7 +34,13 @@ class Clock:
         return self.now
 
 
-def mount_status(phase: str, now: float = NOW, error: str = "") -> MountStatus:
+def mount_status(
+    phase: str,
+    now: float = NOW,
+    error: str = "",
+    ra_deg: Optional[float] = None,
+    dec_deg: Optional[float] = None,
+) -> MountStatus:
     return MountStatus(
         phase=phase,
         text="",
@@ -42,6 +49,8 @@ def mount_status(phase: str, now: float = NOW, error: str = "") -> MountStatus:
         model="Telescope Simulator",
         updated=now,
         error=error,
+        ra_deg=ra_deg,
+        dec_deg=dec_deg,
     )
 
 
@@ -168,6 +177,65 @@ def test_position_is_idle_without_a_solve(clock):
     shared_state = make_shared_state(solved=False)
     device = IndiDevice(shared_state, Queue(), Queue(), clock=clock)
     assert parse(device.updates())[0].get("state") == "Idle"
+
+
+def shown(device: IndiDevice) -> tuple[float, float]:
+    vector = device.vectors["EQUATORIAL_EOD_COORD"]
+    device.updates()
+    return float(vector.values["RA"]) * 15.0, float(vector.values["DEC"])
+
+
+@pytest.mark.unit
+def test_position_follows_the_mount_while_it_moves(device, clock):
+    # The mount reports 0.5 deg east and 0.2 deg north of the solve.
+    solve = calc_utils.j2000_to_jnow(SOLVE_RA_DEG, SOLVE_DEC_DEG, DT)
+    state = device.shared_state
+    state.solution().last_solve_success = NOW - 1.0
+    state.mount_status.return_value = mount_status(
+        "MOUNT_TRACKING", ra_deg=solve[0] + 0.5, dec_deg=solve[1] + 0.2
+    )
+    assert shown(device) == pytest.approx(solve, abs=1e-6)
+    # A slew: no solve, the mount moves 10 deg. The position is the mount
+    # position with the offset of the last solve.
+    state.mount_status.return_value = mount_status(
+        "MOUNT_TARGET_ACQUISITION_MOVE", ra_deg=solve[0] + 10.5, dec_deg=solve[1] + 3.2
+    )
+    clock.now += indi_device.UPDATE_PERIOD_S
+    assert shown(device) == pytest.approx((solve[0] + 10.0, solve[1] + 3.0), abs=1e-6)
+    # The mount stops at the target: still the mount, until a new solve.
+    state.mount_status.return_value = mount_status(
+        "MOUNT_TRACKING", ra_deg=solve[0] + 10.5, dec_deg=solve[1] + 3.2
+    )
+    assert shown(device) == pytest.approx((solve[0] + 10.0, solve[1] + 3.0), abs=1e-6)
+    # A new solve while the mount stands still: the solve again.
+    state.solution().pointing.aligned.estimate.RA = SOLVE_RA_DEG + 10.0
+    state.solution().pointing.aligned.estimate.Dec = SOLVE_DEC_DEG + 3.0
+    state.solution().last_solve_success = NOW + 5.0
+    new_solve = calc_utils.j2000_to_jnow(SOLVE_RA_DEG + 10.0, SOLVE_DEC_DEG + 3.0, DT)
+    assert shown(device) == pytest.approx(new_solve, abs=1e-6)
+
+
+@pytest.mark.unit
+def test_solve_during_a_slew_does_not_set_the_offset(device):
+    solve = calc_utils.j2000_to_jnow(SOLVE_RA_DEG, SOLVE_DEC_DEG, DT)
+    state = device.shared_state
+    state.mount_status.return_value = mount_status(
+        "MOUNT_TARGET_ACQUISITION_MOVE", ra_deg=solve[0] + 5.0, dec_deg=solve[1]
+    )
+    # No offset yet: the solve.
+    assert shown(device) == pytest.approx(solve, abs=1e-6)
+
+
+@pytest.mark.unit
+def test_position_is_the_mount_without_a_solve(clock):
+    shared_state = make_shared_state(solved=False)
+    shared_state.mount_status.return_value = mount_status(
+        "MOUNT_TRACKING", ra_deg=120.0, dec_deg=30.0
+    )
+    device = IndiDevice(shared_state, Queue(), Queue(), clock=clock)
+    position = parse(device.updates())[0]
+    assert position.get("state") == "Ok"
+    assert shown(device) == pytest.approx((120.0, 30.0), abs=1e-6)
 
 
 @pytest.mark.unit
