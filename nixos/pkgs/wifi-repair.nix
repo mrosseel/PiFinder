@@ -57,23 +57,31 @@ pkgs.writeShellApplication {
 
     [ -f "$wpa" ] || exit 0
 
-    # One line per network: ssid, scan_ssid, key_mgmt, priority, psk,
-    # separated by the unit separator (0x1f), which no name or password has.
-    # A quoted ssid is the name; an unquoted one is hex. A comment is a line
-    # that starts with '#': a '#' in a quoted value is part of the value.
+    # One line per network, the fields separated by the unit separator
+    # (0x1f), which no name or password has:
+    #   ssid, ssid as the 2.6.4 converter read it, scan_ssid, key_mgmt,
+    #   priority, psk
+    # wpa_supplicant takes a comment only at the start of a line: a '#' in a
+    # quoted value is part of the value. The 2.6.4 converter cut each line at
+    # its first '#', so its SSID can differ from the real one.
     networks=$(awk '
       function clean(v) { sub(/^[ \t]+/, "", v); sub(/[ \t\r]+$/, "", v); return v }
       /^[ \t]*#/ { next }
-      /^[ \t]*network[ \t]*=[ \t]*\{/ { inside = 1; ssid = ""; scan = 0; km = ""; prio = ""; psk = ""; next }
+      /^[ \t]*network[ \t]*=[ \t]*\{/ { inside = 1; ssid = ""; conv = ""; scan = 0; km = ""; prio = ""; psk = ""; next }
       inside && /^[ \t]*\}[ \t\r]*$/ {
-        if (ssid != "") printf "%s\037%s\037%s\037%s\037%s\n", ssid, scan, km, prio, psk
+        if (ssid != "") printf "%s\037%s\037%s\037%s\037%s\037%s\n", ssid, conv, scan, km, prio, psk
         inside = 0; next
       }
       inside {
         line = $0
         eq = index(line, "="); if (eq == 0) next
         key = clean(substr(line, 1, eq - 1)); val = clean(substr(line, eq + 1))
-        if (key == "ssid") ssid = val
+        if (key == "ssid") {
+          ssid = val
+          cut = line; h = index(cut, "#"); if (h) cut = substr(cut, 1, h - 1)
+          ceq = index(cut, "=")
+          conv = ceq ? clean(substr(cut, ceq + 1)) : ""
+        }
         else if (key == "scan_ssid") scan = val
         else if (key == "key_mgmt") km = val
         else if (key == "priority") prio = val
@@ -88,62 +96,147 @@ pkgs.writeShellApplication {
       sleep 1
     done
 
-    # A quoted psk is the passphrase; an unquoted one is the 64-hex key,
-    # which NetworkManager also accepts.
+    # wpa_supplicant reads a quoted value up to the last quote on the line.
+    # An unquoted ssid is hex; an unquoted psk is the 64-hex key, which
+    # NetworkManager also accepts.
     unquote() {
-      case "$1" in
-        \"*\") v=''${1#\"}; printf '%s' "''${v%\"}" ;;
-        *) printf '%s' "$1" ;;
-      esac
-    }
-
-    decode_ssid() {
-      case "$1" in
-        \"*\") v=''${1#\"}; printf '%s' "''${v%\"}" ;;
-        *) printf '%b' "$(printf '%s' "$1" | sed 's/../\\x&/g')" ;;
-      esac
-    }
-
-    # The WiFi client connections and their SSIDs. nmcli -g escapes ':'
-    # and '\' with a backslash.
-    while IFS=: read -r uuid type; do
-      [ "$type" = 802-11-wireless ] || continue
-      mode=$(nmcli -g 802-11-wireless.mode connection show "$uuid")
-      [ "$mode" = ap ] && continue
-      ssid=$(nmcli -g 802-11-wireless.ssid connection show "$uuid" | sed 's/\\\(.\)/\1/g')
-      keymgmt=$(nmcli -g 802-11-wireless-security.key-mgmt connection show "$uuid")
-
-      args=(connection.interface-name "")
-      while IFS=$'\x1f' read -r wssid scan km prio wpsk; do
-        [ -n "$wssid" ] || continue
-        [ "$(decode_ssid "$wssid")" = "$ssid" ] || continue
-        if [ "$scan" = 1 ]; then
-          args+=(802-11-wireless.hidden yes)
-        fi
-        if [ -n "$prio" ] && [ "$prio" -eq "$prio" ] 2>/dev/null; then
-          args+=(connection.autoconnect-priority "$prio")
-        fi
-        if [ "$keymgmt" = wpa-psk ] && [ -n "$wpsk" ]; then
-          args+=(802-11-wireless-security.psk "$(unquote "$wpsk")")
-        fi
-        if [ "$keymgmt" = wpa-psk ]; then
-          case " $km " in
-            *" SAE "*)
-              case " $km " in
-                *" WPA-PSK "*) args+=(802-11-wireless-security.pmf disable) ;;
-                *) args+=(802-11-wireless-security.key-mgmt sae) ;;
-              esac
-              ;;
-            *) args+=(802-11-wireless-security.pmf disable) ;;
-          esac
-        fi
-      done <<< "$networks"
-
-      if nmcli connection modify "$uuid" "''${args[@]}"; then
-        log "updated $ssid"
+      if [ "''${#1}" -ge 2 ] && [ "''${1:0:1}" = '"' ] && [ "''${1: -1}" = '"' ]; then
+        printf '%s' "''${1:1:''${#1}-2}"
       else
-        log "could not update $ssid"
+        printf '%s' "$1"
       fi
-    done < <(nmcli -t -f UUID,TYPE connection show)
+    }
+    is_hex() {
+      [ -n "$1" ] && [ $((''${#1} % 2)) -eq 0 ] && [[ "$1" =~ ^[0-9A-Fa-f]+$ ]]
+    }
+    from_hex() {
+      printf '%b' "$(printf '%s' "$1" | sed 's/../\\x&/g')"
+    }
+    # The real SSID.
+    wpa_ssid() {
+      if [ "''${1:0:1}" = '"' ]; then unquote "$1"
+      elif is_hex "$1"; then from_hex "$1"
+      else printf '%s' "$1"
+      fi
+    }
+    # The SSID as the 2.6.4 converter decoded its (cut) value: a value in
+    # quotes at both ends loses them, a hex value is decoded, anything else
+    # stays as it is.
+    converter_ssid() {
+      if [ "''${#1}" -ge 2 ] && [ "''${1:0:1}" = '"' ] && [ "''${1: -1}" = '"' ]; then
+        printf '%s' "''${1:1:''${#1}-2}"
+      elif is_hex "$1"; then from_hex "$1"
+      else printf '%s' "$1"
+      fi
+    }
+
+    # REAL maps an SSID in NetworkManager to the network it came from: the
+    # real SSID, and the SSID that the converter made of it. A real SSID
+    # wins over a converter SSID of another network.
+    declare -A SCAN KM PRIO PSK REAL CONV
+    while IFS=$'\x1f' read -r raw conv scan km prio psk; do
+      [ -n "$raw" ] || continue
+      real=$(wpa_ssid "$raw")
+      # Bash refuses an empty key in an associative array.
+      [ -n "$real" ] || continue
+      SCAN[$real]=$scan
+      KM[$real]=$km
+      PRIO[$real]=$prio
+      PSK[$real]=$(unquote "$psk")
+      REAL[$real]=$real
+      if [ -n "$conv" ]; then
+        CONV[$real]=$(converter_ssid "$conv")
+      fi
+    done <<< "$networks"
+    for real in "''${!CONV[@]}"; do
+      c=''${CONV[$real]}
+      [ -n "$c" ] || continue
+      [ -n "''${REAL[$c]:-}" ] || REAL[$c]=$real
+    done
+
+    # The keyfile of one network, written by nmcli itself (--offline: no
+    # NetworkManager needed), so NetworkManager reads back every name and
+    # password exactly.
+    keyfile() {
+      local real=$1 km=" ''${KM[$1]} " psk=''${PSK[$1]}
+      local -a args=(
+        connection.id "$real" 802-11-wireless.ssid "$real"
+        connection.autoconnect yes 802-11-wireless.mode infrastructure
+        ipv4.method auto ipv6.method auto
+      )
+      if [ "''${SCAN[$real]}" = 1 ]; then
+        args+=(802-11-wireless.hidden yes)
+      fi
+      if [[ "''${PRIO[$real]}" =~ ^-?[0-9]+$ ]]; then
+        args+=(connection.autoconnect-priority "''${PRIO[$real]}")
+      fi
+      if [ -n "$psk" ] && [[ "$km" != *" NONE "* ]]; then
+        if [[ "$km" == *" SAE "* && "$km" != *" WPA-PSK "* ]]; then
+          args+=(802-11-wireless-security.key-mgmt sae)
+        else
+          # Protected management frames off, the wpa_supplicant default.
+          args+=(802-11-wireless-security.key-mgmt wpa-psk 802-11-wireless-security.pmf disable)
+        fi
+        args+=(802-11-wireless-security.psk "$psk")
+      fi
+      nmcli --offline connection add type wifi "''${args[@]}"
+    }
+
+    # The WiFi connections that NetworkManager loaded, with 1 call each for
+    # the list and the settings: every nmcli call reads all connections.
+    # The detail view (connection show <id>) does not escape ':' and '\':
+    # the value is all after the first ':'.
+    declare -A LOADED
+    mapfile -t wifi < <(nmcli -t -f UUID,TYPE connection show | sed -n 's/:802-11-wireless$//p')
+    old=()
+    if [ "''${#wifi[@]}" -gt 0 ]; then
+      uuid="" ssid=""
+      while IFS= read -r line; do
+        field=''${line%%:*}
+        value=''${line#*:}
+        case "$field" in
+          connection.uuid) uuid=$value; LOADED[$uuid]=1 ;;
+          802-11-wireless.ssid) ssid=$value ;;
+          802-11-wireless.mode)
+            # A client connection that came from a network in the file.
+            if [ "$value" != ap ] && [ -n "$ssid" ] && [ -n "''${REAL[$ssid]:-}" ]; then
+              old+=("$uuid")
+            fi
+            ;;
+        esac
+      done < <(nmcli -t -f connection.uuid,802-11-wireless.ssid,802-11-wireless.mode \
+        connection show "''${wifi[@]}")
+    fi
+
+    # Converted keyfiles that NetworkManager did not load (the converter
+    # escapes ';' and '\' in the name too) are WiFi files with a uuid that
+    # is not loaded.
+    dir=/etc/NetworkManager/system-connections
+    stale=()
+    for f in "$dir"/*.nmconnection; do
+      [ -f "$f" ] || continue
+      grep -qx 'type=wifi' "$f" || continue
+      grep -qx 'mode=ap' "$f" && continue
+      u=$(sed -n 's/^uuid=//p' "$f" | head -n 1)
+      [ -n "$u" ] && [ -n "''${LOADED[$u]:-}" ] && continue
+      stale+=("$f")
+    done
+
+    if [ "''${#old[@]}" -gt 0 ]; then
+      nmcli connection delete "''${old[@]}" >/dev/null || log "could not delete the converted connections"
+    fi
+    if [ "''${#stale[@]}" -gt 0 ]; then
+      rm -f "''${stale[@]}"
+    fi
+
+    written=0
+    for real in "''${!SCAN[@]}"; do
+      body=$(keyfile "$real") || { log "no keyfile for $real"; continue; }
+      u=$(printf '%s\n' "$body" | sed -n 's/^uuid=//p' | head -n 1)
+      (umask 077; printf '%s\n' "$body" > "$dir/$u.nmconnection")
+      written=$((written + 1))
+    done
+    nmcli connection reload
+    log "replaced ''${#old[@]} converted connections and ''${#stale[@]} unread keyfiles with $written networks"
   '';
 }
