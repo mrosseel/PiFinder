@@ -190,3 +190,20 @@ def test_date_entry_locked_accepts_entry_and_fires_callback():
     module._confirmed = True
     module.inactive()
     module.custom_callback.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "boxes, cursor",
+    [(["202", "01", "01"], 0), (["2025", "02", "31"], 2)],
+)
+def test_date_entry_does_not_confirm_a_date_that_does_not_exist(boxes, cursor):
+    """RIGHT on the day box keeps the screen open for a short year or a day
+    that the month does not have."""
+    module = _build(UIDateEntry, _LOCKED)
+    module.boxes = list(boxes)
+    module.current_box = 2
+
+    module.key_right()
+
+    assert module._confirmed is False
+    assert module.current_box == cursor

@@ -45,6 +45,30 @@ REGRESSION_CASES = [
         "Menu animation on: LNG_LEFT during a slide-in cut the stack to one "
         "screen while update() still read stack[-2].",
     ),
+    (
+        ["DOWN"] * 3
+        + ["RIGHT", "DOWN", "DOWN", "RIGHT", "DOWN", "RIGHT", "DOWN", "RIGHT"]
+        + ["DOWN", "RIGHT", "RIGHT"],
+        False,
+        "Load Location with no saved location: DOWN set the item index to "
+        "-1, and RIGHT twice indexed the empty list.",
+    ),
+    (
+        ["DOWN"] * 3
+        + ["RIGHT", "DOWN", "DOWN", "RIGHT", "DOWN", "DOWN", "RIGHT"]
+        + ["2", "3", "4", "5", "6", "RIGHT", "MINUS", "RIGHT", "RIGHT", "RIGHT"],
+        True,
+        "Set Time/Date: RIGHT on the last date box sent a year of three "
+        "digits to the date parser.",
+    ),
+    (
+        ["DOWN", "RIGHT", "LNG_SQUARE", "LEFT", "SQUARE", "SQUARE"]
+        + ["UP"] * 22
+        + ["SQUARE", "UP", "UP"],
+        True,
+        "SQM calibration: one update() waited 30 s for the plate solve of a "
+        "sky frame.",
+    ),
 ]
 
 CAMPAIGN_SEED = 1
