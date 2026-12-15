@@ -27,10 +27,12 @@ import tempfile
 import time
 import traceback
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 from typing import Any, Iterator, Optional
 from unittest import mock
 
+import numpy as np
 from PIL import Image
 
 # Installs the ``_()`` builtin that the UI modules and menu_structure use.
@@ -81,11 +83,13 @@ KEYS = [
     "POWER_BTN",
 ]
 
-# What a user tries, in order, to go back one level: LEFT; leave a mode with
+# What a user tries, in order, to go back one level: LEFT, at most three
+# times (an entry screen goes back one box for each LEFT); leave a mode with
 # SQUARE, then LEFT; cancel with 0, then LEFT. And how many presses in all
 # must bring the user back to the top menu.
 ESCAPE_SEQUENCES: tuple[tuple[str, ...], ...] = (
     ("LEFT",),
+    ("LEFT", "LEFT"),
     ("SQUARE", "LEFT"),
     ("0",),
     ("0", "LEFT"),
@@ -127,10 +131,20 @@ def _pifinder_frame(tb: list[traceback.FrameSummary]) -> str:
     """The deepest frame in PiFinder code, as file:line:function."""
     for frame in reversed(tb):
         if "/PiFinder/" in frame.filename:
-            name = frame.filename.split("/PiFinder/", 1)[1]
+            name = frame.filename.rsplit("/PiFinder/", 1)[1]
             return f"{name}:{frame.lineno}:{frame.name}"
     frame = tb[-1]
     return f"{Path(frame.filename).name}:{frame.lineno}:{frame.name}"
+
+
+def _hang_frame(tb: list[traceback.FrameSummary]) -> str:
+    """The deepest frame in UI code, as file:function. A wait loop is stopped
+    at a different line each time, so the line is not part of the name."""
+    for frame in reversed(tb):
+        if "/PiFinder/ui/" in frame.filename:
+            name = frame.filename.rsplit("/PiFinder/", 1)[1]
+            return f"{name}:{frame.name}"
+    return _pifinder_frame(tb)
 
 
 class _ErrorCollector(logging.Handler):
@@ -151,12 +165,20 @@ _OBJECT_SCREENS = {"UIObjectDetails", "UILog"}
 
 def _screen_name(module: UIModule) -> str:
     """The class of a module, with its menu name: two menus of one class
-    are two screens."""
+    are two screens. The coordinate of a location entry and the step of a
+    wizard (a ``state`` enum) are part of the name, so each one is a screen."""
     cls = type(module).__name__
     if cls in _OBJECT_SCREENS:
         return cls
     name = module.item_definition.get("label") or module.item_definition.get("name")
-    return f"{cls}:{name}" if name else cls
+    screen = f"{cls}:{name}" if name else cls
+    coordinate = module.item_definition.get("coordinate")
+    if coordinate:
+        screen += f":{coordinate}"
+    step = getattr(module, "state", None)
+    if isinstance(step, Enum):
+        screen += f"/{step.name}"
+    return screen
 
 
 def _clear_module_state(node: Any) -> None:
@@ -206,6 +228,74 @@ def _warm_solution(shared_state: SharedStateObj) -> None:
 class _StubTimezoneFinder:
     def timezone_at(self, **kwargs: Any) -> str:
         return "UTC"
+
+
+# The raw frame of the camera stub: a small 10-bit frame with the black
+# level, dark current and read noise of the imx296 profile.
+RAW_FRAME_SHAPE = (128, 128)
+RAW_BLACK_LEVEL = 60.0
+RAW_DARK_ADU_PER_SECOND = 8.0
+RAW_READ_NOISE_ADU = 2.5
+
+
+class _CameraQueue(queue.Queue):
+    """A camera command queue that answers a capture request at once.
+
+    The camera process is not there, so a screen that waits for a new frame
+    (the SQM calibration) would wait until its own time limit. This queue
+    does what the camera loop does for ``set_exp*`` and ``capture``: it
+    publishes the metadata of a new frame. As on a real camera, the first
+    frame after an exposure change still has the old exposure.
+
+    With ``raw_frames`` it also stores a raw frame for each capture, as the
+    Pi camera does. Without, there is no raw frame, as with the debug camera.
+    """
+
+    def __init__(self, shared_state: SharedStateObj, raw_frames: bool) -> None:
+        super().__init__()
+        self._shared_state = shared_state
+        self._raw_frames = raw_frames
+        self._rng = np.random.default_rng(0)
+        self._exposure_us = 400000
+        self._old_exposure_us: Optional[int] = None
+        self._frame_end = time.time()
+
+    def put(self, item: Any, *args: Any, **kwargs: Any) -> None:
+        super().put(item, *args, **kwargs)
+        command = str(item)
+        if command.startswith("set_exp"):
+            value = command.partition(":")[2]
+            if value.isdigit() and int(value) != self._exposure_us:
+                self._old_exposure_us = self._exposure_us
+                self._exposure_us = int(value)
+        elif command.startswith("capture") and command != "capture_exp_sweep":
+            self._publish_frame()
+
+    def _publish_frame(self) -> None:
+        exposure_us = self._exposure_us
+        if self._old_exposure_us is not None:
+            exposure_us = self._old_exposure_us
+            self._old_exposure_us = None
+        if self._raw_frames:
+            signal = RAW_BLACK_LEVEL + RAW_DARK_ADU_PER_SECOND * exposure_us / 1e6
+            noise = self._rng.normal(0.0, RAW_READ_NOISE_ADU, RAW_FRAME_SHAPE)
+            self._shared_state.set_cam_raw(
+                np.clip(signal + noise, 0, 1023).astype(np.uint16)
+            )
+        start = max(time.time(), self._frame_end + 0.001)
+        self._frame_end = start + 0.001
+        self._shared_state.set_last_image_metadata(
+            {
+                "exposure_start": start,
+                "exposure_end": self._frame_end,
+                "imu": None,
+                "imu_delta": 0.0,
+                "exposure_time": exposure_us,
+                "actual_exposure_us": exposure_us if self._raw_frames else None,
+                "gain": 10,
+                "sensor_temp_c": None,
+            }
+        )
 
 
 class UIHarness:
@@ -260,6 +350,9 @@ class UIHarness:
         return self
 
     def __exit__(self, *exc: object) -> None:
+        # The menu tree is a module global. A module instance that stays in
+        # it would reach the tests that run after this harness.
+        _clear_module_state(menu_structure.pifinder_menu)
         if self.catalogs is not None:
             for catalog in self.catalogs.get_catalogs(only_selected=False):
                 timer = getattr(catalog, "_timer", None)
@@ -395,7 +488,6 @@ class UIHarness:
         command_queues: dict[str, queue.Queue] = {
             key: queue.Queue()
             for key in (
-                "camera",
                 "console",
                 "ui_queue",
                 "align_command",
@@ -403,6 +495,8 @@ class UIHarness:
                 "gps",
             )
         }
+        # A warm start has a camera with raw frames; a cold start has none.
+        command_queues["camera"] = _CameraQueue(shared_state, raw_frames=warm)
         self.shared_state = shared_state
         self.menu_manager = MenuManager(
             self.display,
@@ -577,7 +671,7 @@ class UIHarness:
             tb = traceback.extract_tb(exc.__traceback__)
             return Failure(
                 kind="hang",
-                signature=f"hang {_pifinder_frame(tb)}",
+                signature=f"hang {_hang_frame(tb)}",
                 message=str(exc),
                 step=step,
                 detail="".join(traceback.format_exception(exc)),

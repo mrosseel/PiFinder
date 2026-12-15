@@ -54,6 +54,26 @@ ENTRY_PHRASES = [
     ["0", "0", "4", "3", "0", "1", "5", "RIGHT"],  # longitude 004 30 15
     ["0", "0", "1", "0", "0", "RIGHT"],  # altitude 100 m
 ]
+# A warm start fills the date and location boxes (2024-01-01, 34.05,
+# -118.24, 100 m), and a full box takes no digit. So: accept the values as
+# they are, or delete all boxes first (MINUS in an empty box goes one box
+# back) and then type.
+ENTRY_PHRASES += [
+    ["RIGHT", "RIGHT", "RIGHT"],
+    ["MINUS"] * 11 + ENTRY_PHRASES[1],  # date: 4 + 2 + 2 digits
+    ["MINUS"] * 6 + ENTRY_PHRASES[2],  # latitude: 2 + 2 digits
+    ["MINUS"] * 7 + ENTRY_PHRASES[3],  # longitude: 3 + 2 digits
+    ["MINUS"] * 3 + ENTRY_PHRASES[4],  # altitude: 3 digits
+]
+# Key lists for one screen class. The SQM calibration takes one frame for
+# each key press: SQUARE twice starts it, 22 presses take the 10 bias and
+# 10 dark frames, "0" skips the sky frames, SQUARE closes the result.
+SCREEN_PHRASES = {
+    "UISQMCalibration": [
+        ["SQUARE", "SQUARE", *["UP"] * 22, "0", "UP", "UP", "SQUARE"],
+    ],
+}
+PHRASES = ENTRY_PHRASES + [p for group in SCREEN_PHRASES.values() for p in group]
 # Pressed on each screen the walk finds, as tests/test_ui_modules.py does:
 # every digit, then the other keys, SQUARE once per display mode, LEFT last.
 SCREEN_SWEEP = [
@@ -67,6 +87,20 @@ SCREEN_SWEEP = [
     "SQUARE",
     "RIGHT",
     "LEFT",
+]
+# A second order for the screens that "0" closes (daytime align, SQM
+# calibration): SQUARE starts the screen's action, "0" comes last.
+SQUARE_FIRST_SWEEP = [
+    "SQUARE",
+    *DIGITS[1:],
+    "PLUS",
+    "MINUS",
+    "UP",
+    "DOWN",
+    "RIGHT",
+    "SQUARE",
+    "SQUARE",
+    "0",
 ]
 
 
@@ -242,12 +276,13 @@ class Fuzzer:
 
         From each text menu, the walk opens every item (cursor moves, then
         RIGHT), on every screen it opens each marking menu option, and on an
-        entry screen it types each ENTRY_PHRASES value. A case that opens a
+        entry screen it types each ENTRY_PHRASES value, and on a screen with
+        SCREEN_PHRASES it presses those. A case that opens a
         screen the walk has not reached before is a seed, and the walk goes
         on from it. A screen is new by its own name, not by the screens
         below it (the shutdown menu opens from every screen), and an open
         marking menu or help page is not a screen. Then
-        each seed screen gets the keys of SCREEN_SWEEP. The walk stops at
+        each seed screen gets the keys of SCREEN_SWEEP and SQUARE_FIRST_SWEEP. The walk stops at
         ``deadline`` (time.monotonic()).
         """
         frontier = [TestCase([], warm) for warm in (False, True)]
@@ -265,8 +300,10 @@ class Fuzzer:
                 if not result.end_state:
                     continue
                 paths = result.menu_targets + MARKING_MENU_PATHS
-                if result.end_state[-1].split(":")[0].endswith("Entry"):
+                screen_class = result.end_state[-1].split(":")[0].split("/")[0]
+                if screen_class.endswith("Entry"):
                     paths += ENTRY_PHRASES
+                paths += SCREEN_PHRASES.get(screen_class, [])
                 for path in paths:
                     if time.monotonic() >= deadline:
                         break
@@ -288,6 +325,7 @@ class Fuzzer:
             if time.monotonic() >= deadline:
                 break
             self.execute(TestCase(case.keys + SCREEN_SWEEP, case.warm))
+            self.execute(TestCase(case.keys + SQUARE_FIRST_SWEEP, case.warm))
         self.log(f"menu seeds: {len(screens)} screens, corpus {len(self.corpus)}")
 
     # ------------------------------------------------------------- mutation
@@ -334,9 +372,9 @@ class Fuzzer:
                     keys[: rng.randrange(len(keys) + 1)]
                     + other[rng.randrange(len(other) + 1) :]
                 )
-            elif op == 6:  # insert a value for an entry screen
+            elif op == 6:  # insert a phrase
                 at = rng.randrange(len(keys) + 1)
-                keys[at:at] = rng.choice(ENTRY_PHRASES)
+                keys[at:at] = rng.choice(PHRASES)
             elif op == 7:  # press every key once, as the module sweep does
                 keys += self.rng.sample(self._keys, len(self._keys))
             else:  # change the start state
