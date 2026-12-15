@@ -14,9 +14,16 @@ import time
 
 import pytest
 
+from PiFinder.ui import menu_structure
 from tools.ui_fuzz.coverage import LineCoverage
-from tools.ui_fuzz.fuzzer import Fuzzer, TestCase, write_findings
-from tools.ui_fuzz.harness import KEYS, Failure, RunResult, UIHarness
+from tools.ui_fuzz.fuzzer import (
+    ENTRY_PHRASES,
+    SCREEN_PHRASES,
+    Fuzzer,
+    TestCase,
+    write_findings,
+)
+from tools.ui_fuzz.harness import KEYS, Failure, RunResult, UIHarness, _CameraQueue
 
 # Findings that the campaign may report until their bug is fixed. Each one
 # needs a reason. Remove the entry with the fix, so the campaign guards it.
@@ -28,6 +35,19 @@ KNOWN_FINDINGS = {
     "exception IndexError ui/menu_manager.py:321:update": (
         "With menu animation on, LNG_LEFT during the slide-in of a screen "
         "cuts the stack to one module while update() still reads stack[-2]."
+    ),
+    "exception IndexError ui/location_list.py:86:perform_action": (
+        "Load Location with no saved location: DOWN sets the item index to "
+        "-1, RIGHT opens the action menu, and the next RIGHT indexes the "
+        "empty list."
+    ),
+    "exception ValueError timez.py:42:parse": (
+        "Set Time/Date with a box that is not full (seconds '6', year '202'): "
+        "RIGHT on the last date box sends the text to the parser."
+    ),
+    "hang ui/sqm_calibration.py:_wait_for_solution_at": (
+        "SQM calibration, sky frames with no plate solve: one update() waits "
+        "30 s for the solve, and the UI takes no key in that time."
     ),
 }
 
@@ -136,6 +156,98 @@ def test_line_coverage_reports_each_line_once():
 def harness():
     with UIHarness() as ui:
         yield ui
+
+
+def _has_module_state(node):
+    if isinstance(node, dict):
+        return "state" in node or any(_has_module_state(v) for v in node.values())
+    if isinstance(node, list):
+        return any(_has_module_state(item) for item in node)
+    return False
+
+
+@pytest.mark.integration
+def test_harness_leaves_no_module_in_the_menu_tree():
+    with UIHarness() as ui:
+        # The chart is a stateful item: the menu tree keeps its module.
+        ui.run(["UP", "RIGHT"], warm=True)
+        assert _has_module_state(menu_structure.pifinder_menu)
+    assert not _has_module_state(menu_structure.pifinder_menu)
+
+
+class FakeCameraState:
+    """The two shared state calls that the camera stub makes."""
+
+    def __init__(self):
+        self.metadata = None
+        self.raw = None
+
+    def set_last_image_metadata(self, metadata):
+        self.metadata = metadata
+
+    def set_cam_raw(self, raw):
+        self.raw = raw
+
+
+@pytest.mark.unit
+def test_camera_stub_gives_a_new_frame_for_each_capture():
+    state = FakeCameraState()
+    camera = _CameraQueue(state, raw_frames=False)
+    camera.put("capture")
+    first_end = state.metadata["exposure_end"]
+    camera.put("capture")
+    assert state.metadata["exposure_end"] > first_end
+    assert state.raw is None
+    assert camera.qsize() == 2
+
+
+@pytest.mark.unit
+def test_camera_stub_applies_an_exposure_one_frame_late():
+    state = FakeCameraState()
+    camera = _CameraQueue(state, raw_frames=True)
+    camera.put("set_exp_transient:1000")
+    camera.put("capture")
+    assert state.metadata["exposure_time"] == 400000
+    camera.put("capture")
+    assert state.metadata["exposure_time"] == 1000
+    assert state.metadata["actual_exposure_us"] == 1000
+    assert state.raw.dtype == "uint16"
+
+
+ENTER_COORDS = ["DOWN"] * 3 + [
+    "RIGHT",
+    "DOWN",
+    "DOWN",
+    "RIGHT",
+    "DOWN",
+    "RIGHT",
+    "RIGHT",
+]
+SQM_CALIBRATION = ["DOWN", "RIGHT", "LNG_SQUARE", "LEFT"]
+
+
+@pytest.mark.integration
+def test_entry_phrases_replace_the_values_of_a_warm_start(harness):
+    """The MINUS counts of the phrases fit the values that a warm start fills
+    in: the three phrases, one after the other, set a new location."""
+    keys = ENTER_COORDS + ENTRY_PHRASES[7] + ENTRY_PHRASES[8] + ENTRY_PHRASES[9]
+    harness.reset(warm=True)
+    for key in keys:
+        harness.press(key)
+    fixes = list(harness.menu_manager.command_queues["gps"].queue)
+    assert [fix[1]["altitude"] for fix in fixes] == [100]
+    assert fixes[0][1]["lat"] == pytest.approx(45.3, abs=0.01)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("warm, last_step", [(True, "RESULTS"), (False, "ERROR")])
+def test_sqm_calibration_phrase_completes_the_wizard(harness, warm, last_step):
+    """With raw frames (warm) the calibration gives a result. Without (cold)
+    it stops with an error, as with the debug camera."""
+    phrase = SCREEN_PHRASES["UISQMCalibration"][0]
+    result = harness.run(SQM_CALIBRATION + phrase[:-1], warm=warm)
+    assert result.failure is None
+    assert result.end_state[-1] == f"UISQMCalibration:sqm_calibration/{last_step}"
 
 
 @pytest.mark.integration
