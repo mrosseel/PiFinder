@@ -48,6 +48,16 @@ if TYPE_CHECKING:
         return a
 
 
+def _largest_sequence(items) -> int:
+    """The largest catalog number in a list. An ObjectSequence gives its
+    sequence column, so no catalog object is built: iterating builds one
+    object per listing, which took seconds on a full catalog."""
+    if isinstance(items, ObjectSequence):
+        sequences = items.column("sequence")
+        return int(sequences.max()) if len(sequences) else 0
+    return max((obj.sequence for obj in items), default=0)
+
+
 class DisplayModes(Enum):
     """
     Enum for the different modes
@@ -1001,7 +1011,7 @@ class UIObjectList(UITextMenu):
         if not self.jump_input_display:
             # As many digits as the list's largest number: a Named Stars HIP
             # number or a WDS sequence has six.
-            largest = max((obj.sequence for obj in self._menu_items_sorted), default=0)
+            largest = _largest_sequence(self._menu_items_sorted)
             self.jump_to_number.width = max(4, len(str(largest)))
         self.jump_to_number.append_number(number)
         if not self.jump_to_number.has_number():

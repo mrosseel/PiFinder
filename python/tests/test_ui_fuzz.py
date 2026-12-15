@@ -20,16 +20,25 @@ from tools.ui_fuzz.harness import KEYS, Failure, RunResult, UIHarness
 
 # Findings that the campaign may report until their bug is fixed. Each one
 # needs a reason. Remove the entry with the fix, so the campaign guards it.
-KNOWN_FINDINGS = {
-    "exception TypeError ui/align.py:337:switch_align_star": (
-        "Align with no solve: SQUARE starts align mode with visible_stars "
-        "None, and the next arrow key indexes it."
+KNOWN_FINDINGS: dict[str, str] = {}
+
+# The shrunk key lists of fixed findings. Each must run without a failure,
+# so a fixed bug stays fixed. (keys, warm start, what the bug was)
+REGRESSION_CASES = [
+    (
+        ["UP", "UP", "RIGHT", "DOWN", "RIGHT", "PLUS", "SQUARE", "LEFT"],
+        False,
+        "Align with no solve: an arrow key in align mode indexed "
+        "visible_stars while it was None.",
     ),
-    "exception IndexError ui/menu_manager.py:321:update": (
-        "With menu animation on, LNG_LEFT during the slide-in of a screen "
-        "cuts the stack to one module while update() still reads stack[-2]."
+    (
+        ["DOWN", "DOWN", "RIGHT", "RIGHT", "DOWN", "DOWN", "DOWN", "RIGHT"]
+        + ["DOWN", "RIGHT", "POWER_BTN", "LNG_LEFT"],
+        False,
+        "Menu animation on: LNG_LEFT during a slide-in cut the stack to one "
+        "screen while update() still read stack[-2].",
     ),
-}
+]
 
 CAMPAIGN_SEED = 1
 CAMPAIGN_SECONDS = 90
@@ -159,6 +168,15 @@ def test_harness_reports_an_exception_with_its_step(harness, monkeypatch):
     assert result.failure.kind == "exception"
     assert result.failure.step == 1
     assert "RuntimeError" in result.failure.signature
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "keys,warm,bug", REGRESSION_CASES, ids=[c[2][:30] for c in REGRESSION_CASES]
+)
+def test_fixed_findings_stay_fixed(harness, keys, warm, bug):
+    result = harness.run(keys, warm=warm, force_escape_check=True)
+    assert result.failure is None, f"{bug}\n{result.failure.detail}"
 
 
 @pytest.mark.integration
