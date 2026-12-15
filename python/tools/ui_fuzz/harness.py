@@ -1,0 +1,652 @@
+"""A headless PiFinder UI that the fuzzer drives with key names.
+
+The UI is real: a MenuManager with the real menu tree, real catalogs from the
+bundled database, a real Config and a SharedStateObj. Only the boundaries to
+hardware, the network and the OS are replaced, as in tests/test_ui_modules.py:
+system actions are inert, sleeps return at once, no comet download and no
+GitHub version check.
+
+Each run starts from the same state: a fresh Config from the defaults, a
+fresh shared state, a fresh MenuManager, and a menu tree with no module
+state left from an earlier run.
+"""
+
+import builtins
+import contextlib
+import datetime
+import importlib
+import io
+import json
+import logging
+import pkgutil
+import queue
+import shutil
+import signal
+import socket
+import tempfile
+import time
+import traceback
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterator, Optional
+from unittest import mock
+
+from PIL import Image
+
+# Installs the ``_()`` builtin that the UI modules and menu_structure use.
+# MUST come before any PiFinder.ui import.
+import PiFinder.i18n  # noqa: F401
+import PiFinder.comets as comets
+from PiFinder import utils
+from PiFinder.catalogs import CatalogBuilder, CatalogFilter, Catalogs
+from PiFinder.comet_catalog import CometCatalog
+from PiFinder.config import Config
+from PiFinder.displays import get_display
+from PiFinder.state import Location, SharedStateObj, UIState
+from PiFinder.state_snapshot import StateSnapshot
+from PiFinder.types.positioning import (
+    Pointing,
+    PointingAxis,
+    PointingEstimate,
+    PointingMatrix,
+    SolveDiagnostics,
+    SolveSource,
+)
+import PiFinder.ui as ui_pkg
+from PiFinder.ui import callbacks, menu_structure
+from PiFinder.ui.base import UIModule
+from PiFinder.ui.menu_manager import MenuManager
+from PiFinder.ui.text_menu import UITextMenu
+
+logger = logging.getLogger("UIFuzz")
+
+# The keys a user can press, by their KeyboardInterface name (the names a
+# .pfs script uses). The ALT_* codes are left out: the main loop handles
+# them itself (brightness, screenshots, debug dumps), not the UI.
+DIGITS = [str(n) for n in range(10)]
+KEYS = [
+    "LEFT",
+    "UP",
+    "DOWN",
+    "RIGHT",
+    "SQUARE",
+    "PLUS",
+    "MINUS",
+    *DIGITS,
+    "LNG_LEFT",
+    "LNG_UP",
+    "LNG_DOWN",
+    "LNG_RIGHT",
+    "LNG_SQUARE",
+    "POWER_BTN",
+]
+
+# What a user tries, in order, to go back one level: LEFT; leave a mode with
+# SQUARE, then LEFT; cancel with 0, then LEFT. And how many presses in all
+# must bring the user back to the top menu.
+ESCAPE_SEQUENCES: tuple[tuple[str, ...], ...] = (
+    ("LEFT",),
+    ("SQUARE", "LEFT"),
+    ("0",),
+    ("0", "LEFT"),
+)
+ESCAPE_PRESSES = 80
+ESCAPE_CHECK_EVERY = 16
+# A stack deeper than this means a screen keeps pushing screens.
+MAX_STACK_DEPTH = 40
+
+
+class StepTimeout(Exception):
+    """A key press or an update took longer than the step time limit."""
+
+
+@dataclass
+class Failure:
+    """One way in which a run failed."""
+
+    kind: str  # exception, logged-error, hang, deep-stack, stuck
+    signature: str  # equal for failures with the same cause
+    message: str
+    step: int  # index of the key that caused it; -1 for the escape check
+    detail: str = ""  # traceback or other context
+
+
+@dataclass
+class RunResult:
+    states: set[tuple[str, ...]] = field(default_factory=set)
+    failure: Optional[Failure] = None
+    steps: int = 0
+    # The screen after the last key, and the key lists that open each item
+    # of its text menu: taken before the escape check moves the screen.
+    # Empty when a key failed.
+    end_state: tuple[str, ...] = ()
+    menu_targets: list[list[str]] = field(default_factory=list)
+
+
+def _pifinder_frame(tb: list[traceback.FrameSummary]) -> str:
+    """The deepest frame in PiFinder code, as file:line:function."""
+    for frame in reversed(tb):
+        if "/PiFinder/" in frame.filename:
+            name = frame.filename.split("/PiFinder/", 1)[1]
+            return f"{name}:{frame.lineno}:{frame.name}"
+    frame = tb[-1]
+    return f"{Path(frame.filename).name}:{frame.lineno}:{frame.name}"
+
+
+class _ErrorCollector(logging.Handler):
+    """Keeps the ERROR and CRITICAL records logged during a run."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.ERROR)
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+# Modules whose item name is the name of an object: one state per class,
+# not one per object, or every object would be a new state.
+_OBJECT_SCREENS = {"UIObjectDetails", "UILog"}
+
+
+def _screen_name(module: UIModule) -> str:
+    """The class of a module, with its menu name: two menus of one class
+    are two screens."""
+    cls = type(module).__name__
+    if cls in _OBJECT_SCREENS:
+        return cls
+    name = module.item_definition.get("label") or module.item_definition.get("name")
+    return f"{cls}:{name}" if name else cls
+
+
+def _clear_module_state(node: Any) -> None:
+    """Removes the module instances that stateful items keep in the menu tree."""
+    if isinstance(node, dict):
+        node.pop("state", None)
+        for value in node.values():
+            _clear_module_state(value)
+    elif isinstance(node, list):
+        for item in node:
+            _clear_module_state(item)
+
+
+def _warm_solution(shared_state: SharedStateObj) -> None:
+    """Gives the shared state a GPS fix, a time and a fresh camera solve."""
+    location = Location()
+    location.lat = 34.05
+    location.lon = -118.24
+    location.altitude = 100.0
+    location.lock = True
+    location.lock_type = 2
+    location.source = "TEST"
+    shared_state.set_location(location)
+    shared_state.set_datetime(
+        datetime.datetime(2024, 1, 1, 12, 0, 0, tzinfo=datetime.timezone.utc),
+        force=True,
+    )
+    now = shared_state.datetime().timestamp()
+    direction = Pointing(RA=83.82, Dec=-5.39, Roll=0.0)
+    shared_state.set_solution(
+        PointingEstimate(
+            pointing=PointingMatrix(
+                camera=PointingAxis(solve=direction, estimate=direction),
+                aligned=PointingAxis(solve=direction, estimate=direction),
+            ),
+            Alt=45.0,
+            Az=120.0,
+            solve_source=SolveSource.CAMERA,
+            estimate_time=now,
+            last_solve_success=now,
+            constellation="Ori",
+            diagnostics=SolveDiagnostics(Matches=12, RMSE=0.5, FOV=10.2),
+        )
+    )
+
+
+class _StubTimezoneFinder:
+    def timezone_at(self, **kwargs: Any) -> str:
+        return "UTC"
+
+
+class UIHarness:
+    """Runs key sequences against a headless PiFinder UI.
+
+    Use it as a context manager: entering installs the boundary stubs and
+    builds the catalogs once; leaving removes them.
+
+    ``ignore_errors`` holds substrings: a logged error whose signature
+    contains one of them is not a failure. ``slow_step``, in seconds, makes a
+    key that takes longer a failure of kind "slow"; None turns it off,
+    because the time depends on the computer.
+    """
+
+    def __init__(
+        self,
+        step_timeout: float = 10.0,
+        check_escape: bool = True,
+        ignore_errors: tuple[str, ...] = (),
+        slow_step: Optional[float] = None,
+    ) -> None:
+        self.step_timeout = step_timeout
+        self.check_escape = check_escape
+        self.ignore_errors = ignore_errors
+        self.slow_step = slow_step
+        # End screens from which the escape check got back to the top. The
+        # check runs once for each new end screen and on every
+        # ESCAPE_CHECK_EVERY run, because it costs up to ESCAPE_PRESSES keys.
+        self._escapable: set[tuple[str, ...]] = set()  # module classes
+        self._runs = 0
+        self._stack = contextlib.ExitStack()
+        self._errors = _ErrorCollector()
+        self.display = get_display("headless")
+        self.camera_image = Image.new("RGB", (512, 512))
+        self.catalogs: Optional[Catalogs] = None
+        self.menu_manager: Optional[MenuManager] = None
+        self.shared_state: Optional[SharedStateObj] = None
+        self._sandbox: Optional[Path] = None
+        self._pristine_config: Optional[Path] = None
+        self._saved_gettext: Any = None
+
+    # ----------------------------------------------------------------- setup
+
+    def __enter__(self) -> "UIHarness":
+        try:
+            self._install_stubs()
+            self._import_ui_modules()
+            self._build_catalogs()
+        except BaseException:
+            self._stack.close()
+            raise
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self.catalogs is not None:
+            for catalog in self.catalogs.get_catalogs(only_selected=False):
+                timer = getattr(catalog, "_timer", None)
+                if timer is not None:
+                    timer.stop()
+        self._stack.close()
+
+    def _install_stubs(self) -> None:
+        enter = self._stack.enter_context
+        if not utils.pifinder_db.exists():
+            raise RuntimeError(
+                f"{utils.pifinder_db} not found: run the fuzzer from python/"
+            )
+        sandbox = Path(enter(tempfile.TemporaryDirectory(prefix="pifinder_fuzz_")))
+        for sub in ("cache", "screenshots", "solver_debug_dumps"):
+            (sandbox / sub).mkdir()
+        self._sandbox = sandbox
+        enter(mock.patch.object(utils, "data_dir", sandbox))
+        enter(mock.patch.object(utils, "observations_db", sandbox / "observations.db"))
+        enter(
+            mock.patch.object(utils, "debug_dump_dir", sandbox / "solver_debug_dumps")
+        )
+
+        # Every run starts from the default config, with no menu animation:
+        # an animation depends on wall-clock time, so runs would not repeat.
+        defaults = json.loads((utils.pifinder_dir / "default_config.json").read_text())
+        defaults["menu_anim_speed"] = 0
+        self._pristine_config = sandbox / "pristine_config.json"
+        self._pristine_config.write_text(json.dumps(defaults))
+
+        enter(mock.patch("timezonefinder.TimezoneFinder", _StubTimezoneFinder))
+        enter(mock.patch("time.sleep", lambda *a, **k: None))
+
+        fake_response = mock.Mock(text="1.0.0", status_code=200)
+        enter(
+            mock.patch("PiFinder.ui.software.requests.get", return_value=fake_response)
+        )
+        enter(
+            mock.patch.object(
+                comets, "comet_data_download", return_value=(False, None, None)
+            )
+        )
+        enter(
+            mock.patch.object(
+                comets,
+                "check_if_comet_download_needed",
+                return_value=(False, "blocked by the UI fuzzer"),
+            )
+        )
+        # No run may reach the network: it is slow, and the result changes.
+        # A blocked connection fails as an offline device does.
+        real_connect = socket.socket.connect
+
+        def offline_connect(sock: socket.socket, address: Any) -> Any:
+            if sock.family == socket.AF_UNIX:
+                return real_connect(sock, address)
+            raise OSError("network blocked by the UI fuzzer")
+
+        enter(mock.patch.object(socket.socket, "connect", offline_connect))
+        enter(
+            mock.patch.object(
+                CometCatalog, "_start_background_retry", lambda self: None
+            )
+        )
+
+        inert = mock.MagicMock(name="sys_utils")
+        enter(mock.patch.object(callbacks, "sys_utils", inert))
+        enter(mock.patch("PiFinder.ui.software.sys_utils", inert))
+        enter(mock.patch("PiFinder.ui.status.sys_utils", inert))
+        enter(mock.patch.object(utils, "get_sys_utils", lambda: inert))
+
+        real_open = builtins.open
+
+        def fake_open(path: Any, *args: Any, **kwargs: Any) -> Any:
+            if str(path) == "/boot/config.txt":
+                return io.StringIO("dtoverlay=imx296\n")
+            return real_open(path, *args, **kwargs)
+
+        enter(mock.patch("builtins.open", side_effect=fake_open))
+        enter(mock.patch.object(MenuManager, "preload_modules", lambda self: None))
+
+        self._saved_gettext = builtins.__dict__.get("_")
+        self._stack.callback(self._restore_gettext)
+
+        root = logging.getLogger()
+        root.addHandler(self._errors)
+        self._stack.callback(root.removeHandler, self._errors)
+
+    def _restore_gettext(self) -> None:
+        if self._saved_gettext is None:
+            builtins.__dict__.pop("_", None)
+        else:
+            builtins.__dict__["_"] = self._saved_gettext
+
+    @staticmethod
+    def _import_ui_modules() -> None:
+        """Imports every UI module and the solver, which some screens load
+        on first use. A first import can take seconds, and that time must
+        not count as a hang of the key that loads it."""
+        for info in pkgutil.iter_modules(ui_pkg.__path__):
+            importlib.import_module(f"PiFinder.ui.{info.name}")
+        importlib.import_module("PiFinder.solver")
+
+    def _build_catalogs(self) -> None:
+        boot_state = SharedStateObj()
+        boot_state.set_ui_state(UIState())
+        self.catalogs = CatalogBuilder().build(boot_state)
+
+    # ------------------------------------------------------------------- run
+
+    def reset(self, warm: bool) -> None:
+        """Puts the UI back to its start state."""
+        assert self._sandbox is not None and self._pristine_config is not None
+        assert self.catalogs is not None
+        self._restore_gettext()
+        for name in ("config.json", "observations.db"):
+            (self._sandbox / name).unlink(missing_ok=True)
+        shutil.copy(self._pristine_config, self._sandbox / "config.json")
+        _clear_module_state(menu_structure.pifinder_menu)
+        UIModule.message_until = 0.0
+
+        cfg = Config()
+        shared_state = SharedStateObj()
+        shared_state.set_ui_state(UIState())
+        if warm:
+            _warm_solution(shared_state)
+        UIModule.snapshot = StateSnapshot.from_state(shared_state)
+
+        catalog_filter = CatalogFilter(shared_state=shared_state)
+        catalog_filter.load_from_config(cfg)
+        self.catalogs.set_catalog_filter(catalog_filter)
+
+        command_queues: dict[str, queue.Queue] = {
+            key: queue.Queue()
+            for key in (
+                "camera",
+                "console",
+                "ui_queue",
+                "align_command",
+                "align_response",
+                "gps",
+            )
+        }
+        self.shared_state = shared_state
+        self.menu_manager = MenuManager(
+            self.display,
+            self.camera_image,
+            shared_state,
+            command_queues,
+            cfg,
+            self.catalogs,
+        )
+        self._errors.records.clear()
+
+    def press(self, key: str) -> None:
+        """Sends one key the way main.py's loop sends it, then updates.
+
+        Keep this in step with the key dispatch in PiFinder/main.py: LNG_UP
+        and LNG_DOWN reach no handler there, so they do nothing here either.
+        """
+        mm = self.menu_manager
+        assert mm is not None
+        if key in DIGITS:
+            mm.key_number(int(key))
+        elif key == "PLUS":
+            mm.key_plus()
+        elif key == "MINUS":
+            mm.key_minus()
+        elif key == "SQUARE":
+            mm.key_square()
+        elif key == "LEFT":
+            mm.key_left()
+        elif key == "UP":
+            mm.key_up()
+        elif key == "DOWN":
+            mm.key_down()
+        elif key == "RIGHT":
+            mm.key_right()
+        elif key == "LNG_LEFT":
+            mm.key_long_left()
+        elif key == "LNG_RIGHT":
+            mm.key_long_right()
+        elif key == "LNG_SQUARE":
+            mm.key_long_square()
+        elif key == "POWER_BTN":
+            mm.key_power()
+        elif key in ("LNG_UP", "LNG_DOWN"):
+            pass
+        else:
+            raise ValueError(f"unknown key {key!r}")
+        assert self.shared_state is not None
+        UIModule.snapshot = StateSnapshot.from_state(self.shared_state)
+        mm.update()
+
+    def ui_state(self) -> tuple[str, ...]:
+        """A small description of the screen: the stack of module classes,
+        and whether a marking menu or the help pages are open."""
+        mm = self.menu_manager
+        assert mm is not None
+        names = tuple(_screen_name(m) for m in mm.stack)
+        if mm.marking_menu_stack:
+            names += ("<marking-menu>",)
+        if mm.help_images is not None:
+            names += ("<help>",)
+        return names
+
+    def menu_targets(self) -> list[list[str]]:
+        """Key lists that open each item of the text menu on top, if any.
+
+        This is the menu knowledge: from a text menu, DOWN or UP moves the
+        cursor to an item and RIGHT opens it.
+        """
+        mm = self.menu_manager
+        assert mm is not None
+        top = mm.stack[-1]
+        # Exactly UITextMenu: UIObjectList subclasses it, and its items are
+        # catalog objects, not menu items.
+        if type(top) is not UITextMenu or mm.marking_menu_stack:
+            return []
+        current = top._current_item_index
+        targets = []
+        for index in range(len(top._menu_items)):
+            moves = index - current
+            keys = ["DOWN"] * moves if moves >= 0 else ["UP"] * -moves
+            targets.append(keys + ["RIGHT"])
+        return targets
+
+    @contextlib.contextmanager
+    def _time_limit(self) -> Iterator[None]:
+        def on_alarm(signum: int, frame: Any) -> None:
+            raise StepTimeout(f"step took longer than {self.step_timeout}s")
+
+        previous = signal.signal(signal.SIGALRM, on_alarm)
+        signal.setitimer(signal.ITIMER_REAL, self.step_timeout)
+        try:
+            yield
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+
+    def _logged_failure(self, step: int) -> Optional[Failure]:
+        for record in self._errors.records:
+            where = f"{Path(record.pathname).name}:{record.lineno}"
+            exc_name = ""
+            if record.exc_info and record.exc_info[0] is not None:
+                exc_name = f" {record.exc_info[0].__name__}"
+            signature = f"logged-error {record.name} {where}{exc_name}"
+            if any(part in signature for part in self.ignore_errors):
+                continue
+            detail = ""
+            if record.exc_info:
+                detail = "".join(traceback.format_exception(*record.exc_info))
+            return Failure(
+                kind="logged-error",
+                signature=signature,
+                message=record.getMessage()[:300],
+                step=step,
+                detail=detail,
+            )
+        return None
+
+    def run(
+        self, keys: list[str], warm: bool, force_escape_check: bool = False
+    ) -> RunResult:
+        """Resets the UI, presses ``keys`` in turn and checks each step.
+
+        ``force_escape_check`` runs the escape check even for an end screen
+        that passed it before; the minimizer needs that.
+        """
+        self._runs += 1
+        self.reset(warm)
+        result = RunResult()
+        mm = self.menu_manager
+        assert mm is not None
+        result.states.add(self.ui_state())
+        for step, key in enumerate(keys):
+            failure = self._step(key, step)
+            result.steps = step + 1
+            if failure is None:
+                failure = self._logged_failure(step)
+            if failure is None and len(mm.stack) > MAX_STACK_DEPTH:
+                failure = Failure(
+                    kind="deep-stack",
+                    signature=f"deep-stack {self.ui_state()[-1]}",
+                    message=f"stack depth {len(mm.stack)}",
+                    step=step,
+                )
+            if failure is not None:
+                result.failure = failure
+                return result
+            result.states.add(self.ui_state())
+        result.end_state = self.ui_state()
+        result.menu_targets = self.menu_targets()
+
+        # The escape check depends on what the modules do, not on the menu
+        # names, so the classes on the stack are enough to know the end.
+        end = tuple(type(m).__name__ for m in mm.stack)
+        if self.check_escape and (
+            force_escape_check
+            or end not in self._escapable
+            or self._runs % ESCAPE_CHECK_EVERY == 0
+        ):
+            result.failure = self._escape_check()
+            if result.failure is None:
+                self._escapable.add(end)
+        return result
+
+    def _step(self, key: str, step: int) -> Optional[Failure]:
+        screen_before = self.ui_state()[-1]
+        started = time.perf_counter()
+        try:
+            with self._time_limit():
+                self.press(key)
+        except StepTimeout as exc:
+            tb = traceback.extract_tb(exc.__traceback__)
+            return Failure(
+                kind="hang",
+                signature=f"hang {_pifinder_frame(tb)}",
+                message=str(exc),
+                step=step,
+                detail="".join(traceback.format_exception(exc)),
+            )
+        except Exception as exc:
+            tb = traceback.extract_tb(exc.__traceback__)
+            return Failure(
+                kind="exception",
+                signature=f"exception {type(exc).__name__} {_pifinder_frame(tb)}",
+                message=f"{type(exc).__name__}: {exc}"[:300],
+                step=step,
+                detail="".join(traceback.format_exception(exc)),
+            )
+        took = time.perf_counter() - started
+        if self.slow_step is not None and took > self.slow_step:
+            return Failure(
+                kind="slow",
+                signature=f"slow {screen_before} {key}",
+                message=f"{key} on {screen_before} took {took:.2f}s",
+                step=step,
+            )
+        return None
+
+    def _escape_check(self) -> Optional[Failure]:
+        """The user must get back to the top menu with the keys a user tries.
+
+        LEFT goes back. Modal screens leave their mode with another key:
+        SQUARE closes a marking menu and leaves align mode, 0 cancels the
+        daytime alignment. So at each level the check tries, in order, the
+        sequences in ESCAPE_SEQUENCES, and goes on when one of them removes
+        a level: a module from the stack, a marking menu, or the help pages.
+        LNG_LEFT is not used: it always jumps to the top, so it would hide
+        every trap.
+        """
+        mm = self.menu_manager
+        assert mm is not None
+
+        def depth() -> int:
+            return (
+                len(mm.stack)
+                + len(mm.marking_menu_stack)
+                + (mm.help_images is not None)
+            )
+
+        presses = 0
+        while depth() > 1 and presses < ESCAPE_PRESSES:
+            before = depth()
+            sequences: tuple[tuple[str, ...], ...] = ESCAPE_SEQUENCES
+            if mm.marking_menu_stack:
+                # In a marking menu LEFT picks the left option.
+                sequences = (("SQUARE",),) + ESCAPE_SEQUENCES
+            for sequence in sequences:
+                for key in sequence:
+                    failure = self._step(key, -1) or self._logged_failure(-1)
+                    presses += 1
+                    if failure is not None:
+                        return failure
+                if depth() < before:
+                    break
+            else:
+                break  # no sequence removed a level
+        if depth() == 1:
+            return None
+        return Failure(
+            kind="stuck",
+            signature=f"stuck {self.ui_state()[-1]}",
+            message=(
+                "LEFT, SQUARE and 0 do not reach the top menu; "
+                f"stack: {' > '.join(self.ui_state())}"
+            ),
+            step=-1,
+        )
