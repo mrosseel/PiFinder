@@ -9,11 +9,16 @@ GitHub version check.
 Each run starts from the same state: a fresh Config from the defaults, a
 fresh shared state, a fresh MenuManager, and a menu tree with no module
 state left from an earlier run.
+
+An input is a key name or an event name. An event (a name that starts with
+"@") changes what the other processes give the UI: the GPS fix, the plate
+solve, the camera, the battery.
 """
 
 import builtins
 import contextlib
 import datetime
+import gc
 import importlib
 import io
 import json
@@ -24,12 +29,14 @@ import shutil
 import signal
 import socket
 import tempfile
+import threading
 import time
 import traceback
+import weakref
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional
 from unittest import mock
 
 import numpy as np
@@ -39,6 +46,7 @@ from PIL import Image
 # MUST come before any PiFinder.ui import.
 import PiFinder.i18n  # noqa: F401
 import PiFinder.comets as comets
+import PiFinder.config as config_module
 from PiFinder import utils
 from PiFinder.catalogs import CatalogBuilder, CatalogFilter, Catalogs
 from PiFinder.comet_catalog import CometCatalog
@@ -46,7 +54,10 @@ from PiFinder.config import Config
 from PiFinder.displays import get_display
 from PiFinder.state import Location, SharedStateObj, UIState
 from PiFinder.state_snapshot import StateSnapshot
+from PiFinder.types.hardware import BatteryState, ChargeStatus, HardwareCapabilities
 from PiFinder.types.positioning import (
+    AlignedResult,
+    AlignOnRaDec,
     Pointing,
     PointingAxis,
     PointingEstimate,
@@ -55,7 +66,7 @@ from PiFinder.types.positioning import (
     SolveSource,
 )
 import PiFinder.ui as ui_pkg
-from PiFinder.ui import callbacks, menu_structure
+from PiFinder.ui import callbacks, console, menu_structure, sqm_calibration
 from PiFinder.ui.base import UIModule
 from PiFinder.ui.menu_manager import MenuManager
 from PiFinder.ui.text_menu import UITextMenu
@@ -83,6 +94,22 @@ KEYS = [
     "POWER_BTN",
 ]
 
+# What the other processes can do to the UI between two keys. The names
+# start with "@", so no key script takes one for a key.
+EVENTS = [
+    "@GPS_FIX",  # a GPS fix and a time
+    "@GPS_LOST",  # the location is not known
+    "@SOLVE",  # a new camera solve, a few degrees from the last one
+    "@SOLVE_LOST",  # no pointing
+    "@CAMERA_FAIL",  # the camera gives no frame
+    "@CAMERA_OK",
+    "@BATTERY_LOW",  # 4 % charge, with the low battery message
+    "@BATTERY_CHARGING",
+    "@PUSH_OBJECT",  # SkySafari sends a target: the main loop opens "recent"
+    "@DEGRADED",  # the main loop shows the degraded message
+]
+INPUTS = KEYS + EVENTS
+
 # What a user tries, in order, to go back one level: LEFT, at most three
 # times (an entry screen goes back one box for each LEFT); leave a mode with
 # SQUARE, then LEFT; cancel with 0, then LEFT. And how many presses in all
@@ -96,6 +123,13 @@ ESCAPE_SEQUENCES: tuple[tuple[str, ...], ...] = (
 )
 ESCAPE_PRESSES = 80
 ESCAPE_CHECK_EVERY = 16
+# The leak check collects garbage, which is slow, so it runs on every
+# LEAK_CHECK_EVERY run.
+LEAK_CHECK_EVERY = 64
+# The leak check waits for the threads of the screens, but not for a timer
+# with an interval above SHORT_TIMER seconds, and for TIMER_WAIT seconds at most.
+SHORT_TIMER = 1.0
+TIMER_WAIT = 20.0
 # A stack deeper than this means a screen keeps pushing screens.
 MAX_STACK_DEPTH = 40
 
@@ -108,11 +142,22 @@ class StepTimeout(Exception):
 class Failure:
     """One way in which a run failed."""
 
-    kind: str  # exception, logged-error, hang, deep-stack, stuck
+    # exception, logged-error, hang, deep-stack, stuck, blank-screen, leak, slow
+    kind: str
     signature: str  # equal for failures with the same cause
     message: str
     step: int  # index of the key that caused it; -1 for the escape check
     detail: str = ""  # traceback or other context
+
+
+@dataclass
+class Step:
+    """One input of a run and what it gave."""
+
+    screen: str  # the kind of screen that got the input
+    key: str
+    new_coverage: int
+    state: tuple[str, ...]  # the UI state after the input
 
 
 @dataclass
@@ -125,6 +170,11 @@ class RunResult:
     # Empty when a key failed.
     end_state: tuple[str, ...] = ()
     menu_targets: list[list[str]] = field(default_factory=list)
+    # With a coverage probe: the new coverage of the whole run, and each
+    # input with its share.
+    new_coverage: int = 0
+    trace: list[Step] = field(default_factory=list)
+    end_screen: str = ""  # the kind of screen after the last input
 
 
 def _pifinder_frame(tb: list[traceback.FrameSummary]) -> str:
@@ -148,14 +198,44 @@ def _hang_frame(tb: list[traceback.FrameSummary]) -> str:
 
 
 class _ErrorCollector(logging.Handler):
-    """Keeps the ERROR and CRITICAL records logged during a run."""
+    """Keeps the records logged during a run that show a fault: each ERROR
+    and CRITICAL record, and each record with an exception."""
 
     def __init__(self) -> None:
-        super().__init__(level=logging.ERROR)
+        super().__init__(level=logging.WARNING)
         self.records: list[logging.LogRecord] = []
 
     def emit(self, record: logging.LogRecord) -> None:
-        self.records.append(record)
+        if record.levelno >= logging.ERROR or record.exc_info:
+            self.records.append(record)
+
+
+def _forget_console() -> None:
+    """Removes the console screen that its singleton keeps. The app has one
+    menu manager, so one console is correct there. A console that stays here
+    acts on the menu manager of the run that made it."""
+    for cell in console.UIConsole.__closure__ or ():
+        if isinstance(cell.cell_contents, dict):
+            cell.cell_contents.clear()
+
+
+def _text_args_factory(make: Callable[..., logging.LogRecord]) -> Callable:
+    """A log record factory that keeps an exception in the arguments as its
+    text. An exception holds the frames of its traceback, and a frame holds
+    its screen. The app sends each record through a queue, which makes the
+    text at once. A handler that keeps the records (pytest has one) would
+    hold the screen, and the leak check would report it."""
+
+    def factory(*args: Any, **kwargs: Any) -> logging.LogRecord:
+        record = make(*args, **kwargs)
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                str(arg) if isinstance(arg, BaseException) else arg
+                for arg in record.args
+            )
+        return record
+
+    return factory
 
 
 # Modules whose item name is the name of an object: one state per class,
@@ -192,8 +272,8 @@ def _clear_module_state(node: Any) -> None:
             _clear_module_state(item)
 
 
-def _warm_solution(shared_state: SharedStateObj) -> None:
-    """Gives the shared state a GPS fix, a time and a fresh camera solve."""
+def _gps_fix(shared_state: SharedStateObj) -> None:
+    """Gives the shared state a GPS fix and a time."""
     location = Location()
     location.lat = 34.05
     location.lon = -118.24
@@ -206,16 +286,22 @@ def _warm_solution(shared_state: SharedStateObj) -> None:
         datetime.datetime(2024, 1, 1, 12, 0, 0, tzinfo=datetime.timezone.utc),
         force=True,
     )
-    now = shared_state.datetime().timestamp()
-    direction = Pointing(RA=83.82, Dec=-5.39, Roll=0.0)
+
+
+def _camera_solve(shared_state: SharedStateObj, ra: float = 83.82) -> None:
+    """Gives the shared state a fresh camera solve at ``ra``. Without a time
+    and a location there is no altitude and azimuth, as in the app."""
+    civil = shared_state.datetime()
+    now = time.time() if civil is None else civil.timestamp()
+    direction = Pointing(RA=ra, Dec=-5.39, Roll=0.0)
     shared_state.set_solution(
         PointingEstimate(
             pointing=PointingMatrix(
                 camera=PointingAxis(solve=direction, estimate=direction),
                 aligned=PointingAxis(solve=direction, estimate=direction),
             ),
-            Alt=45.0,
-            Az=120.0,
+            Alt=None if civil is None else 45.0,
+            Az=None if civil is None else 120.0,
             solve_source=SolveSource.CAMERA,
             estimate_time=now,
             last_solve_success=now,
@@ -236,6 +322,28 @@ RAW_FRAME_SHAPE = (128, 128)
 RAW_BLACK_LEVEL = 60.0
 RAW_DARK_ADU_PER_SECOND = 8.0
 RAW_READ_NOISE_ADU = 2.5
+
+
+class _SkipClock:
+    """The ``time`` module for a screen that waits in a loop of sleeps.
+
+    The SQM calibration waits up to 8 seconds for a camera frame, with a
+    sleep in each pass. With a camera that gives no frame, each wait would
+    take the full 8 seconds. Here a sleep takes no time and moves this clock
+    forward, so the wait ends at once and the screen reports its timeout.
+    """
+
+    def __init__(self) -> None:
+        self._skipped = 0.0
+
+    def time(self) -> float:
+        return time.time() + self._skipped
+
+    def sleep(self, seconds: float) -> None:
+        self._skipped += seconds
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
 
 
 class _CameraQueue(queue.Queue):
@@ -259,6 +367,7 @@ class _CameraQueue(queue.Queue):
         self._exposure_us = 400000
         self._old_exposure_us: Optional[int] = None
         self._frame_end = time.time()
+        self.failed = False  # a failed camera gives no frame
 
     def put(self, item: Any, *args: Any, **kwargs: Any) -> None:
         super().put(item, *args, **kwargs)
@@ -269,7 +378,8 @@ class _CameraQueue(queue.Queue):
                 self._old_exposure_us = self._exposure_us
                 self._exposure_us = int(value)
         elif command.startswith("capture") and command != "capture_exp_sweep":
-            self._publish_frame()
+            if not self.failed:
+                self._publish_frame()
 
     def _publish_frame(self) -> None:
         exposure_us = self._exposure_us
@@ -298,6 +408,43 @@ class _CameraQueue(queue.Queue):
         )
 
 
+class _AlignQueue(queue.Queue):
+    """An align command queue that answers as the solver does.
+
+    The solver process is not there, so the align code would wait until its
+    own time limit of 2 seconds for each request. With a solve, the answer
+    is the centre of the camera frame. Without, it is the solver's answer
+    for a target that is not in the frame.
+    """
+
+    def __init__(self, shared_state: SharedStateObj, responses: queue.Queue) -> None:
+        super().__init__()
+        self._shared_state = shared_state
+        self._responses = responses
+
+    def put(self, item: Any, *args: Any, **kwargs: Any) -> None:
+        super().put(item, *args, **kwargs)
+        if isinstance(item, AlignOnRaDec):
+            pixel = 256.0 if self._shared_state.solve_state() else -1.0
+            self._responses.put(AlignedResult(y_target=pixel, x_target=pixel))
+
+
+def _join_short_threads(known: "weakref.WeakSet[threading.Thread]") -> None:
+    """Waits for the short threads that screens started: all threads that are
+    not in ``known``, but no timer with an interval above SHORT_TIMER. Such a
+    thread holds its screen until it ends (the text entry waits 250 ms, then
+    searches all catalogs in the timer thread; the software screen gets the
+    manifest in a worker thread). That is not a leak. This is a function of
+    its own, so no local name holds a thread after the wait."""
+    deadline = time.monotonic() + TIMER_WAIT
+    for thread in threading.enumerate():
+        if thread in known or thread is threading.current_thread():
+            continue
+        if isinstance(thread, threading.Timer) and thread.interval > SHORT_TIMER:
+            continue
+        thread.join(max(0.0, deadline - time.monotonic()))
+
+
 class UIHarness:
     """Runs key sequences against a headless PiFinder UI.
 
@@ -307,7 +454,9 @@ class UIHarness:
     ``ignore_errors`` holds substrings: a logged error whose signature
     contains one of them is not a failure. ``slow_step``, in seconds, makes a
     key that takes longer a failure of kind "slow"; None turns it off,
-    because the time depends on the computer.
+    because the time depends on the computer. ``coverage`` returns how much
+    new coverage there is since its last call (Coverage.take_new); with it,
+    a RunResult tells what each input found.
     """
 
     def __init__(
@@ -316,16 +465,24 @@ class UIHarness:
         check_escape: bool = True,
         ignore_errors: tuple[str, ...] = (),
         slow_step: Optional[float] = None,
+        coverage: Optional[Callable[[], int]] = None,
     ) -> None:
         self.step_timeout = step_timeout
         self.check_escape = check_escape
         self.ignore_errors = ignore_errors
         self.slow_step = slow_step
+        self.coverage = coverage
         # End screens from which the escape check got back to the top. The
         # check runs once for each new end screen and on every
         # ESCAPE_CHECK_EVERY run, because it costs up to ESCAPE_PRESSES keys.
         self._escapable: set[tuple[str, ...]] = set()  # module classes
         self._runs = 0
+        # The modules made since the last reset.
+        self._modules: weakref.WeakSet[UIModule] = weakref.WeakSet()
+        # The threads that are not from a screen: they ran before the first key.
+        self._known_threads: weakref.WeakSet[threading.Thread] = weakref.WeakSet()
+        self._config: Optional[Config] = None
+        self._solves = 0
         self._stack = contextlib.ExitStack()
         self._errors = _ErrorCollector()
         self.display = get_display("headless")
@@ -343,16 +500,19 @@ class UIHarness:
         try:
             self._install_stubs()
             self._import_ui_modules()
+            self._collect_log_records()
             self._build_catalogs()
         except BaseException:
             self._stack.close()
             raise
+        self._known_threads.update(threading.enumerate())
         return self
 
     def __exit__(self, *exc: object) -> None:
         # The menu tree is a module global. A module instance that stays in
         # it would reach the tests that run after this harness.
         _clear_module_state(menu_structure.pifinder_menu)
+        _forget_console()
         if self.catalogs is not None:
             for catalog in self.catalogs.get_catalogs(only_selected=False):
                 timer = getattr(catalog, "_timer", None)
@@ -385,6 +545,7 @@ class UIHarness:
 
         enter(mock.patch("timezonefinder.TimezoneFinder", _StubTimezoneFinder))
         enter(mock.patch("time.sleep", lambda *a, **k: None))
+        enter(mock.patch.object(sqm_calibration, "time", _SkipClock()))
 
         fake_response = mock.Mock(text="1.0.0", status_code=200)
         enter(
@@ -434,12 +595,35 @@ class UIHarness:
         enter(mock.patch("builtins.open", side_effect=fake_open))
         enter(mock.patch.object(MenuManager, "preload_modules", lambda self: None))
 
+        # One Config object for each run. Each Config() reads and decodes two
+        # files, and a new shared state alone makes two.
+        real_config = Config
+
+        def run_config() -> Config:
+            if self._config is None:
+                self._config = real_config()
+            return self._config
+
+        enter(mock.patch.object(config_module, "Config", run_config))
+
+        real_init = UIModule.__init__
+
+        def tracked_init(module: UIModule, *args: Any, **kwargs: Any) -> None:
+            self._modules.add(module)
+            real_init(module, *args, **kwargs)
+
+        enter(mock.patch.object(UIModule, "__init__", tracked_init))
+
         self._saved_gettext = builtins.__dict__.get("_")
         self._stack.callback(self._restore_gettext)
 
+    def _collect_log_records(self) -> None:
         root = logging.getLogger()
         root.addHandler(self._errors)
         self._stack.callback(root.removeHandler, self._errors)
+        make = logging.getLogRecordFactory()
+        logging.setLogRecordFactory(_text_args_factory(make))
+        self._stack.callback(logging.setLogRecordFactory, make)
 
     def _restore_gettext(self) -> None:
         if self._saved_gettext is None:
@@ -451,10 +635,14 @@ class UIHarness:
     def _import_ui_modules() -> None:
         """Imports every UI module and the solver, which some screens load
         on first use. A first import can take seconds, and that time must
-        not count as a hang of the key that loads it."""
+        not count as a hang of the key that loads it.
+
+        Also pydeepskylog: its import removes all root log handlers, so it
+        must come before the harness adds its own."""
         for info in pkgutil.iter_modules(ui_pkg.__path__):
             importlib.import_module(f"PiFinder.ui.{info.name}")
         importlib.import_module("PiFinder.solver")
+        importlib.import_module("pydeepskylog")
 
     def _build_catalogs(self) -> None:
         boot_state = SharedStateObj()
@@ -472,13 +660,18 @@ class UIHarness:
             (self._sandbox / name).unlink(missing_ok=True)
         shutil.copy(self._pristine_config, self._sandbox / "config.json")
         _clear_module_state(menu_structure.pifinder_menu)
+        _forget_console()
         UIModule.message_until = 0.0
+        self._modules.clear()
+        self._solves = 0
 
-        cfg = Config()
+        self._config = None
+        cfg = config_module.Config()
         shared_state = SharedStateObj()
         shared_state.set_ui_state(UIState())
         if warm:
-            _warm_solution(shared_state)
+            _gps_fix(shared_state)
+            _camera_solve(shared_state)
         UIModule.snapshot = StateSnapshot.from_state(shared_state)
 
         catalog_filter = CatalogFilter(shared_state=shared_state)
@@ -490,11 +683,13 @@ class UIHarness:
             for key in (
                 "console",
                 "ui_queue",
-                "align_command",
                 "align_response",
                 "gps",
             )
         }
+        command_queues["align_command"] = _AlignQueue(
+            shared_state, command_queues["align_response"]
+        )
         # A warm start has a camera with raw frames; a cold start has none.
         command_queues["camera"] = _CameraQueue(shared_state, raw_frames=warm)
         self.shared_state = shared_state
@@ -508,6 +703,69 @@ class UIHarness:
         )
         self._errors.records.clear()
 
+    def silence_other_log_handlers(self) -> None:
+        """Stops the root log handlers that print. The harness reads the
+        records with its own handler."""
+        for handler in logging.getLogger().handlers:
+            if handler is not self._errors:
+                handler.setLevel(logging.CRITICAL + 1)
+
+    def _event(self, name: str) -> None:
+        """Changes the state as another process does, or does what main.py's
+        loop does for a message from another process."""
+        mm = self.menu_manager
+        state = self.shared_state
+        assert mm is not None and state is not None
+        camera = mm.command_queues["camera"]
+        if name == "@GPS_FIX":
+            _gps_fix(state)
+        elif name == "@GPS_LOST":
+            state.set_location(Location())
+        elif name == "@SOLVE":
+            self._solves += 1
+            _camera_solve(state, ra=(83.82 + 5.0 * self._solves) % 360.0)
+        elif name == "@SOLVE_LOST":
+            state.set_solution(PointingEstimate())
+        elif name == "@CAMERA_FAIL":
+            camera.failed = True
+        elif name == "@CAMERA_OK":
+            camera.failed = False
+        elif name == "@BATTERY_LOW":
+            state.set_hardware(HardwareCapabilities(has_bq25895=True))
+            state.set_battery(
+                BatteryState(
+                    battery_voltage=3.55,
+                    charge_status=ChargeStatus.NOT_CHARGING,
+                    on_external_power=False,
+                    state_of_charge_pct=4,
+                    charge_current_ma=0.0,
+                    vbus_voltage=0.0,
+                    sys_voltage=3.5,
+                    timestamp=time.time(),
+                )
+            )
+            mm.message(_("Low battery\nat {pct}%").format(pct=5), 3)
+        elif name == "@BATTERY_CHARGING":
+            state.set_hardware(HardwareCapabilities(has_bq25895=True))
+            state.set_battery(
+                BatteryState(
+                    battery_voltage=4.1,
+                    charge_status=ChargeStatus.FAST_CHARGING,
+                    on_external_power=True,
+                    state_of_charge_pct=None,
+                    charge_current_ma=1500.0,
+                    vbus_voltage=5.0,
+                    sys_voltage=4.2,
+                    timestamp=time.time(),
+                )
+            )
+        elif name == "@PUSH_OBJECT":
+            mm.jump_to_label("recent")
+        elif name == "@DEGRADED":
+            mm.message(_("Degraded\nCheck Status"), 5)
+        else:
+            raise ValueError(f"unknown event {name!r}")
+
     def press(self, key: str) -> None:
         """Sends one key the way main.py's loop sends it, then updates.
 
@@ -516,7 +774,9 @@ class UIHarness:
         """
         mm = self.menu_manager
         assert mm is not None
-        if key in DIGITS:
+        if key.startswith("@"):
+            self._event(key)
+        elif key in DIGITS:
             mm.key_number(int(key))
         elif key == "PLUS":
             mm.key_plus()
@@ -559,6 +819,21 @@ class UIHarness:
         if mm.help_images is not None:
             names += ("<help>",)
         return names
+
+    def screen_kind(self) -> str:
+        """What takes the next key: the class of the module on top, with the
+        step of a wizard, or the marking menu, or the help pages."""
+        mm = self.menu_manager
+        assert mm is not None
+        if mm.help_images is not None:
+            return "<help>"
+        if mm.marking_menu_stack:
+            return "<marking-menu>"
+        top = mm.stack[-1]
+        step = getattr(top, "state", None)
+        if isinstance(step, Enum):
+            return f"{type(top).__name__}/{step.name}"
+        return type(top).__name__
 
     def menu_targets(self) -> list[list[str]]:
         """Key lists that open each item of the text menu on top, if any.
@@ -615,25 +890,47 @@ class UIHarness:
             )
         return None
 
-    def run(
-        self, keys: list[str], warm: bool, force_escape_check: bool = False
-    ) -> RunResult:
+    def run(self, keys: list[str], warm: bool, force_checks: bool = False) -> RunResult:
         """Resets the UI, presses ``keys`` in turn and checks each step.
 
-        ``force_escape_check`` runs the escape check even for an end screen
-        that passed it before; the minimizer needs that.
+        ``force_checks`` runs the escape check even for an end screen that
+        passed it before, and the leak check; the minimizer needs that.
         """
         self._runs += 1
         self.reset(warm)
         result = RunResult()
+        try:
+            self._run_keys(keys, force_checks, result)
+            # Here, and not in _run_keys: a local name there keeps the menu
+            # manager of the run, and with it the modules, alive.
+            if result.failure is None and (
+                force_checks or self._runs % LEAK_CHECK_EVERY == 0
+            ):
+                result.failure = self._leak_check(warm)
+        finally:
+            if self.coverage is not None:
+                result.new_coverage += self.coverage()
+        return result
+
+    def _run_keys(self, keys: list[str], force_checks: bool, result: RunResult) -> None:
         mm = self.menu_manager
         assert mm is not None
+        probe = self.coverage
+        if probe is not None:
+            result.new_coverage += probe()
         result.states.add(self.ui_state())
         for step, key in enumerate(keys):
+            screen = self.screen_kind()
             failure = self._step(key, step)
             result.steps = step + 1
+            if probe is not None:
+                gain = probe()
+                result.new_coverage += gain
+                result.trace.append(Step(screen, key, gain, self.ui_state()))
             if failure is None:
                 failure = self._logged_failure(step)
+            if failure is None:
+                failure = self._blank_screen(step)
             if failure is None and len(mm.stack) > MAX_STACK_DEPTH:
                 failure = Failure(
                     kind="deep-stack",
@@ -643,23 +940,59 @@ class UIHarness:
                 )
             if failure is not None:
                 result.failure = failure
-                return result
+                return
             result.states.add(self.ui_state())
         result.end_state = self.ui_state()
+        result.end_screen = self.screen_kind()
         result.menu_targets = self.menu_targets()
 
         # The escape check depends on what the modules do, not on the menu
         # names, so the classes on the stack are enough to know the end.
         end = tuple(type(m).__name__ for m in mm.stack)
         if self.check_escape and (
-            force_escape_check
+            force_checks
             or end not in self._escapable
             or self._runs % ESCAPE_CHECK_EVERY == 0
         ):
             result.failure = self._escape_check()
             if result.failure is None:
                 self._escapable.add(end)
-        return result
+
+    def _blank_screen(self, step: int) -> Optional[Failure]:
+        """A display with no lit pixel shows the user nothing. The check
+        reads the last frame that the display got: during a message, a new
+        screen draws nothing and the display keeps the message."""
+        mm = self.menu_manager
+        assert mm is not None
+        if mm.display_class.device.image.getbbox() is not None:
+            return None
+        return Failure(
+            kind="blank-screen",
+            signature=f"blank-screen {type(mm.stack[-1]).__name__}",
+            message=f"{self.ui_state()[-1]} draws no pixel",
+            step=step,
+        )
+
+    def _leak_check(self, warm: bool) -> Optional[Failure]:
+        """After a reset, no module of the run before may be alive. A module
+        that something still holds stays in memory for each time the user
+        opens its screen."""
+        old = self._modules
+        self._modules = weakref.WeakSet()
+        self.reset(warm)
+        gc.collect()
+        if old:
+            _join_short_threads(self._known_threads)
+            gc.collect()
+        leaked = sorted({type(module).__name__ for module in old})
+        if not leaked:
+            return None
+        return Failure(
+            kind="leak",
+            signature=f"leak {leaked[0]}",
+            message=f"modules still in memory after the run: {', '.join(leaked)}",
+            step=-1,
+        )
 
     def _step(self, key: str, step: int) -> Optional[Failure]:
         screen_before = self.ui_state()[-1]
