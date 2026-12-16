@@ -12,7 +12,7 @@ from typing import Union, Optional, Tuple
 from pathlib import Path
 import os
 import functools
-from functools import cache
+from functools import cached_property
 import math as math
 import re
 
@@ -655,7 +655,6 @@ class UIObjectList(UITextMenu):
             line_font = self.fonts.bold
         return line_font, line_color, line_pos
 
-    @cache
     def color_modifier(self, line_number: int, sort_order: SortOrder):
         # Brightness falloff per row, generated for however many rows the
         # display shows (menu_visible_items). Reproduces the legacy 7-row
@@ -670,12 +669,17 @@ class UIObjectList(UITextMenu):
         descending = [1, 0.75, 0.75, 0.5, 0.5, 0.38, 0.38, 0.3, 0.3]
         return descending[min(line_number, len(descending) - 1)]
 
-    @cache
+    @cached_property
+    def _list_layout(self):
+        # On the instance, not in a cache with the instance as key: such a
+        # cache keeps each object list in memory for ever.
+        return list_layout(self.display_class)
+
     def line_position(self, line_number, title_offset=20):
         # Row y-positions derive from the display resolution, title-bar height
         # and font metrics (see ui.layout.list_layout). title_offset is kept for
         # call-site compatibility but the anchor now comes from the layout.
-        return list_layout(self.display_class).rows[line_number].y
+        return self._list_layout.rows[line_number].y
 
     def active(self):
         # trigger refilter
