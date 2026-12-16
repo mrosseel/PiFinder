@@ -1,9 +1,14 @@
 """The fuzz loop: seeds from the menu tree, mutation, feedback, shrinking.
 
-A test case is a list of key names and a start state (cold: no GPS and no
-solve; warm: a GPS fix and a fresh camera solve). The fuzzer keeps a test
-case in its corpus when it reaches a code line or a UI state that no case
-reached before, and makes new cases by mutating corpus cases.
+A test case is a list of inputs (key names and event names) and a start state
+(cold: no GPS and no solve; warm: a GPS fix and a fresh camera solve). The
+fuzzer keeps a test case in its corpus when it finds new coverage or a UI
+state that no case reached before, and makes new cases by mutating corpus
+cases.
+
+The fuzzer learns from each run. A corpus case whose mutations find new
+things is picked more often. For each kind of screen, the keys that found
+new things there are pressed more often.
 """
 
 import hashlib
@@ -12,9 +17,9 @@ import random
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Callable, Optional, Protocol
+from typing import Callable, Optional, Protocol, Sequence
 
-from tools.ui_fuzz.harness import DIGITS, KEYS, Failure, RunResult
+from tools.ui_fuzz.harness import DIGITS, EVENTS, INPUTS, Failure, RunResult
 
 # How often each key is drawn. Navigation keys come most often; the digits
 # share a small weight, as in the old random key scripts.
@@ -33,8 +38,13 @@ KEY_WEIGHTS = {
     "LNG_RIGHT": 3,
     "LNG_SQUARE": 4,
     "POWER_BTN": 1,
+    # An event is rare next to a key press.
+    **{event: 0.5 for event in EVENTS},
 }
-assert set(KEY_WEIGHTS) == set(KEYS)
+assert set(KEY_WEIGHTS) == set(INPUTS)
+# A key that found nothing on a screen in many tries keeps this part of
+# its weight there.
+MIN_KEY_SUCCESS = 0.05
 
 MAX_CASE_KEYS = 300
 # How deep the menu walk that makes the seeds goes.
@@ -102,6 +112,23 @@ SQUARE_FIRST_SWEEP = [
     "SQUARE",
     "0",
 ]
+# Each event on each screen. The losses come first. @PUSH_OBJECT is last,
+# because it leaves the screen.
+EVENT_SWEEP = [
+    "@GPS_LOST",
+    "@SOLVE_LOST",
+    "@CAMERA_FAIL",
+    "@BATTERY_LOW",
+    "@DEGRADED",
+    "UP",
+    "@GPS_FIX",
+    "@SOLVE",
+    "@CAMERA_OK",
+    "@BATTERY_CHARGING",
+    "DOWN",
+    "@PUSH_OBJECT",
+]
+assert set(EVENTS) <= set(EVENT_SWEEP)
 
 
 @dataclass
@@ -130,7 +157,7 @@ class Finding:
 class FuzzStats:
     executions: int = 0
     corpus: int = 0
-    lines: int = 0
+    coverage: int = 0  # new lines and new branch counts
     states: int = 0
     findings: int = 0
     seconds: float = 0.0
@@ -140,8 +167,8 @@ class FuzzStats:
         rate = self.executions / self.seconds if self.seconds else 0.0
         return (
             f"{self.executions} runs in {self.seconds:.0f}s ({rate:.0f}/s), "
-            f"corpus {self.corpus}, lines {self.lines}, UI states {self.states}, "
-            f"findings {self.findings}"
+            f"corpus {self.corpus}, coverage {self.coverage}, "
+            f"UI states {self.states}, findings {self.findings}"
         )
 
 
@@ -149,35 +176,36 @@ class Target(Protocol):
     """What the fuzzer runs cases on. UIHarness is the real one."""
 
     def run(
-        self, keys: list[str], warm: bool, force_escape_check: bool = False
+        self, keys: list[str], warm: bool, force_checks: bool = False
     ) -> RunResult: ...
 
 
 @dataclass
 class _Entry:
     case: TestCase
-    found: int  # new lines and states this case found when it was added
+    found: int  # new coverage and states this case found when it was added
     picked: int = 0
+    children: int = 0  # mutations of this case that found something new
+    # The kind of screen that gets each key, and the screen after the last
+    # key. Empty when the target gives no trace.
+    screens: list[str] = field(default_factory=list)
 
 
 class Fuzzer:
     """Coverage-guided fuzzing of a Target.
 
-    ``new_lines`` returns how many code lines ran for the first time since
-    its last call (LineCoverage.take_new). Without it, only UI states guide
-    the search.
+    The coverage comes from the target (RunResult.new_coverage). A target
+    without a coverage probe gives 0, and only UI states guide the search.
     """
 
     def __init__(
         self,
         target: Target,
         seed: int = 0,
-        new_lines: Optional[Callable[[], int]] = None,
         log: Callable[[str], None] = lambda text: print(text, flush=True),
     ) -> None:
         self.target = target
         self.rng = random.Random(seed)
-        self.new_lines = new_lines or (lambda: 0)
         self.log = log
         self.corpus: list[_Entry] = []
         self.seen_cases: set[tuple[bool, tuple[str, ...]]] = set()
@@ -187,29 +215,49 @@ class Fuzzer:
         self.stats = FuzzStats()
         self._keys = list(KEY_WEIGHTS)
         self._weights = list(KEY_WEIGHTS.values())
+        # screen kind -> key -> [times pressed there, times it found something]
+        self._key_results: dict[str, dict[str, list[int]]] = {}
+        self._walked = False
 
     # ------------------------------------------------------------ execution
 
-    def execute(self, case: TestCase) -> int:
+    def execute(self, case: TestCase, parent: Optional[_Entry] = None) -> int:
         """Runs a case. Adds it to the corpus when it finds something new and
-        records a failure. Returns how much new it found."""
+        records a failure. Returns how much new it found. ``parent`` is the
+        corpus case that this case is a mutation of."""
         self.stats.executions += 1
         self.seen_cases.add(case.key())
         result = self.target.run(case.keys, case.warm)
         self.last_result = result
+        self._learn_keys(result)
         new_states = result.states - self.states
         self.states |= new_states
-        new_lines = self.new_lines()
-        self.stats.lines += new_lines
-        found = new_lines + len(new_states)
+        self.stats.coverage += result.new_coverage
+        found = result.new_coverage + len(new_states)
         if result.failure is not None:
             self._record(case, result.failure)
             # Keep only the keys before the failure: the rest did not run.
             if result.failure.step >= 0:
                 case = TestCase(case.keys[: result.failure.step], case.warm)
         if found:
-            self.corpus.append(_Entry(case, found))
+            screens = [step.screen for step in result.trace]
+            if result.end_screen:
+                screens.append(result.end_screen)
+            del screens[len(case.keys) + 1 :]
+            self.corpus.append(_Entry(case, found, screens=screens))
+            if parent is not None:
+                parent.children += 1
         return found
+
+    def _learn_keys(self, result: RunResult) -> None:
+        """Counts, for each kind of screen, which keys found something."""
+        for step in result.trace:
+            counts = self._key_results.setdefault(step.screen, {}).setdefault(
+                step.key, [0, 0]
+            )
+            counts[0] += 1
+            if step.new_coverage or step.state not in self.states:
+                counts[1] += 1
 
     def _record(self, case: TestCase, failure: Failure) -> None:
         if failure.signature in self.findings:
@@ -226,7 +274,7 @@ class Fuzzer:
     def _fails_same(self, case: TestCase, signature: str) -> Optional[Failure]:
         self.stats.executions += 1
         failure = self.target.run(
-            case.keys, case.warm, force_escape_check=signature.startswith("stuck")
+            case.keys, case.warm, force_checks=signature.startswith(("stuck", "leak"))
         ).failure
         if failure is not None and failure.signature == signature:
             return failure
@@ -281,10 +329,11 @@ class Fuzzer:
         screen the walk has not reached before is a seed, and the walk goes
         on from it. A screen is new by its own name, not by the screens
         below it (the shutdown menu opens from every screen), and an open
-        marking menu or help page is not a screen. Then
-        each seed screen gets the keys of SCREEN_SWEEP and SQUARE_FIRST_SWEEP. The walk stops at
-        ``deadline`` (time.monotonic()).
+        marking menu or help page is not a screen. Then each seed screen
+        gets the keys of SCREEN_SWEEP, SQUARE_FIRST_SWEEP and EVENT_SWEEP.
+        The walk stops at ``deadline`` (time.monotonic()).
         """
+        self._walked = True
         frontier = [TestCase([], warm) for warm in (False, True)]
         for case in frontier:
             self.execute(case)
@@ -308,8 +357,6 @@ class Fuzzer:
                     if time.monotonic() >= deadline:
                         break
                     child = TestCase(case.keys + path, case.warm)
-                    if child.key() in self.seen_cases:
-                        continue
                     self.execute(child)
                     if not self.last_result.end_state:
                         continue
@@ -326,42 +373,61 @@ class Fuzzer:
                 break
             self.execute(TestCase(case.keys + SCREEN_SWEEP, case.warm))
             self.execute(TestCase(case.keys + SQUARE_FIRST_SWEEP, case.warm))
+            self.execute(TestCase(case.keys + EVENT_SWEEP, case.warm))
         self.log(f"menu seeds: {len(screens)} screens, corpus {len(self.corpus)}")
 
     # ------------------------------------------------------------- mutation
 
-    def _random_keys(self, count: int) -> list[str]:
-        return self.rng.choices(self._keys, self._weights, k=count)
+    def _random_keys(self, count: int, screen: Optional[str] = None) -> list[str]:
+        """Draws keys. With ``screen``, a key that found something on that
+        kind of screen comes more often, and a key that did not, less."""
+        results = self._key_results.get(screen) if screen is not None else None
+        if not results:
+            return self.rng.choices(self._keys, self._weights, k=count)
+        weights = []
+        for key, weight in zip(self._keys, self._weights):
+            tries, wins = results.get(key, (0, 0))
+            weights.append(weight * max(MIN_KEY_SUCCESS, (wins + 1) / (tries + 2)))
+        return self.rng.choices(self._keys, weights, k=count)
 
     def _pick(self) -> _Entry:
-        """Picks a corpus case. Short cases and cases that found much come
-        more often; a case that was picked often comes less often."""
+        """Picks a corpus case. Short cases, cases that found much and cases
+        whose mutations found something come more often; a case that was
+        picked often comes less often."""
         weights = [
             (1.0 + entry.found)
             / (1.0 + len(entry.case.keys) / 40)
-            / (1 + entry.picked / 8)
+            * (1 + 2 * entry.children)
+            / (1 + entry.picked / 4)
             for entry in self.corpus
         ]
         entry = self.rng.choices(self.corpus, weights)[0]
         entry.picked += 1
         return entry
 
-    def mutate(self, case: TestCase) -> TestCase:
+    def mutate(self, case: TestCase, screens: Sequence[str] = ()) -> TestCase:
+        """Makes a new case from ``case``. ``screens`` is the kind of screen
+        that gets each key of ``case``, then the screen after the last key."""
         keys = list(case.keys)
         warm = case.warm
         rng = self.rng
+
+        def screen_at(index: int) -> Optional[str]:
+            return screens[index] if index < len(screens) else None
+
         for _ in range(rng.choice((1, 1, 2, 3))):
             op = rng.randrange(9)
             if op == 0 or not keys:  # append keys
-                keys += self._random_keys(rng.randint(1, 12))
+                keys += self._random_keys(rng.randint(1, 12), screen_at(len(keys)))
             elif op == 1:  # insert keys
                 at = rng.randrange(len(keys) + 1)
-                keys[at:at] = self._random_keys(rng.randint(1, 6))
+                keys[at:at] = self._random_keys(rng.randint(1, 6), screen_at(at))
             elif op == 2:  # delete a chunk
                 at = rng.randrange(len(keys))
                 del keys[at : at + rng.randint(1, 8)]
             elif op == 3:  # replace a key
-                keys[rng.randrange(len(keys))] = self._random_keys(1)[0]
+                at = rng.randrange(len(keys))
+                keys[at] = self._random_keys(1, screen_at(at))[0]
             elif op == 4:  # repeat a chunk
                 at = rng.randrange(len(keys))
                 chunk = keys[at : at + rng.randint(1, 6)]
@@ -379,6 +445,8 @@ class Fuzzer:
                 keys += self.rng.sample(self._keys, len(self._keys))
             else:  # change the start state
                 warm = not warm
+            # The screens belong to the keys of the case before the change.
+            screens = ()
         return TestCase(keys[:MAX_CASE_KEYS], warm)
 
     # ----------------------------------------------------------------- loop
@@ -391,7 +459,7 @@ class Fuzzer:
     ) -> FuzzStats:
         """Runs the fuzz loop until the time or the run count is used up."""
         start = time.monotonic()
-        if not self.corpus:
+        if not self._walked:
             self.seed_from_menus(
                 deadline=start + seconds if seconds is not None else float("inf")
             )
@@ -402,10 +470,11 @@ class Fuzzer:
                 break
             if max_executions is not None and self.stats.executions >= max_executions:
                 break
-            case = self.mutate(self._pick().case)
+            parent = self._pick()
+            case = self.mutate(parent.case, parent.screens)
             if case.key() in self.seen_cases:
                 continue
-            self.execute(case)
+            self.execute(case, parent)
             if now - last_report >= report_every:
                 last_report = now
                 self._update_stats(start)
@@ -419,7 +488,7 @@ class Fuzzer:
         self.stats.states = len(self.states)
         self.stats.findings = len(self.findings)
         self.stats.history.append(
-            (self.stats.seconds, self.stats.lines, self.stats.states)
+            (self.stats.seconds, self.stats.coverage, self.stats.states)
         )
 
     # ---------------------------------------------------------- persistence
@@ -430,13 +499,45 @@ class Fuzzer:
         )
 
     def load_corpus(self, path: Path) -> int:
-        """Runs the saved cases again, so coverage and states are known."""
-        loaded = 0
-        for line in path.read_text().splitlines():
-            if line.strip():
-                self.execute(TestCase(**json.loads(line)))
-                loaded += 1
-        return loaded
+        """Runs the saved cases again, so coverage and states are known.
+
+        The short cases run first, and a case stays in the corpus only when
+        it finds something that the cases before it did not. So each load
+        also removes the cases that add nothing.
+        """
+        cases = [
+            TestCase(**json.loads(line))
+            for line in path.read_text().splitlines()
+            if line.strip()
+        ]
+        known = set(INPUTS)
+        cases = [case for case in cases if set(case.keys) <= known]
+        cases.sort(key=lambda case: len(case.keys))
+        for case in cases:
+            self.execute(case)
+        return len(cases)
+
+
+def script_lines(case: TestCase) -> list[str]:
+    """The lines of a key script for ``case``. An event is a comment line
+    ("#@GPS_LOST"), because the app's script reader knows only keys."""
+    return [f"#{key}" if key.startswith("@") else key for key in case.keys]
+
+
+def read_script(path: Path) -> TestCase:
+    """Reads a .pfs key script that write_findings made, with its events and
+    its start state."""
+    keys = []
+    warm = False
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if line.startswith("#@"):
+            keys.append(line[1:])
+        elif line.startswith("# start state: warm"):
+            warm = True
+        elif line and not line.startswith("#"):
+            keys.append(line)
+    return TestCase(keys, warm)
 
 
 def write_findings(findings: dict[str, Finding], out_dir: Path) -> list[Path]:
@@ -454,6 +555,11 @@ def write_findings(findings: dict[str, Finding], out_dir: Path) -> list[Path]:
             f"# start state: {'warm (GPS fix and camera solve)' if finding.case.warm else 'cold'}",
             f"# shrunk from {finding.original_length} to {len(finding.case.keys)} keys",
         ]
+        if any(key.startswith("@") for key in finding.case.keys):
+            header.append(
+                "# The #@ lines are events (GPS, solve, camera, battery). Only "
+                "the fuzzer replays them: python -m tools.ui_fuzz --replay <file>"
+            )
         if failure.kind == "stuck":
             header.append(
                 "# After the keys below, LEFT does not bring you back to the top menu."
@@ -461,6 +567,6 @@ def write_findings(findings: dict[str, Finding], out_dir: Path) -> list[Path]:
         if failure.detail:
             header.append("#")
             header += [f"# {line}" for line in failure.detail.rstrip().splitlines()]
-        path.write_text("\n".join(header + finding.case.keys) + "\n")
+        path.write_text("\n".join(header + script_lines(finding.case)) + "\n")
         written.append(path)
     return written

@@ -10,20 +10,32 @@ Run from python/ (catalog paths are relative to it):
 """
 
 import logging
+import queue
 import time
 
 import pytest
 
+from PiFinder.types.positioning import AlignOnRaDec
 from PiFinder.ui import menu_structure
-from tools.ui_fuzz.coverage import LineCoverage
+from tools.ui_fuzz.coverage import BranchCoverage, Coverage, LineCoverage
 from tools.ui_fuzz.fuzzer import (
     ENTRY_PHRASES,
     SCREEN_PHRASES,
     Fuzzer,
     TestCase,
+    read_script,
     write_findings,
 )
-from tools.ui_fuzz.harness import KEYS, Failure, RunResult, UIHarness, _CameraQueue
+from tools.ui_fuzz.harness import (
+    EVENTS,
+    INPUTS,
+    Failure,
+    RunResult,
+    Step,
+    UIHarness,
+    _AlignQueue,
+    _CameraQueue,
+)
 
 # Findings that the campaign may report until their bug is fixed. Each one
 # needs a reason. Remove the entry with the fix, so the campaign guards it.
@@ -72,7 +84,9 @@ REGRESSION_CASES = [
 ]
 
 CAMPAIGN_SEED = 1
-CAMPAIGN_SECONDS = 90
+# A run count, not a time: the same cases run on a slow and on a fast
+# computer. The menu walk uses about 2,050 of the runs.
+CAMPAIGN_RUNS = 3000
 
 
 class FakeTarget:
@@ -83,12 +97,13 @@ class FakeTarget:
     def __init__(self):
         self.runs = 0
 
-    def run(self, keys, warm, force_escape_check=False):
+    def run(self, keys, warm, force_checks=False):
         self.runs += 1
         result = RunResult(states={("root",)})
         wanted = ["UP", "UP", "RIGHT"]
         for step, key in enumerate(keys):
             result.states.add(("root", key))
+            result.trace.append(Step("root", key, 0, ("root", key)))
             if wanted and key == wanted[0]:
                 wanted.pop(0)
                 if not wanted:
@@ -125,8 +140,123 @@ def test_mutations_use_known_keys_and_stay_bounded():
     case = TestCase(["UP"] * 10)
     for _ in range(500):
         case = fuzzer.mutate(case)
-        assert set(case.keys) <= set(KEYS)
+        assert set(case.keys) <= set(INPUTS)
         assert len(case.keys) <= 300
+
+
+class ScreenTarget:
+    """One screen where only PLUS finds something new."""
+
+    def run(self, keys, warm, force_checks=False):
+        result = RunResult(states={("root",)}, end_screen="Screen")
+        for key in keys:
+            gain = 1 if key == "PLUS" else 0
+            result.new_coverage += gain
+            result.trace.append(Step("Screen", key, gain, ("root",)))
+        return result
+
+
+@pytest.mark.unit
+def test_keys_that_found_something_on_a_screen_come_more_often():
+    fuzzer = Fuzzer(ScreenTarget(), seed=0, log=lambda text: None)
+    for _ in range(50):
+        fuzzer.execute(TestCase(["PLUS", "UP", "DOWN", "RIGHT"]))
+    on_screen = fuzzer._random_keys(2000, "Screen")
+    anywhere = fuzzer._random_keys(2000)
+    assert on_screen.count("PLUS") > 2 * anywhere.count("PLUS")
+    assert 5 * on_screen.count("UP") < anywhere.count("UP")
+    # A screen with no results uses the plain weights.
+    assert set(fuzzer._random_keys(2000, "Other")) == set(INPUTS)
+
+
+@pytest.mark.unit
+def test_a_case_whose_mutations_find_something_is_picked_more_often():
+    fuzzer = Fuzzer(ScreenTarget(), seed=0, log=lambda text: None)
+    fuzzer.execute(TestCase(["PLUS"]))
+    fuzzer.execute(TestCase(["PLUS", "PLUS"]))
+    first, second = fuzzer.corpus
+    second.found = first.found
+    second.case = first.case
+    second.children = 5
+    picks = [fuzzer._pick() for _ in range(300)]
+    assert picks.count(second) > picks.count(first)
+
+
+@pytest.mark.unit
+def test_load_corpus_drops_the_cases_that_add_nothing(tmp_path):
+    path = tmp_path / "corpus.jsonl"
+    path.write_text(
+        '{"keys": ["UP", "DOWN", "LEFT"], "warm": false}\n'
+        '{"keys": ["UP"], "warm": false}\n'
+        '{"keys": ["DOWN", "LEFT"], "warm": false}\n'
+        '{"keys": ["NO_SUCH_KEY"], "warm": false}\n'
+    )
+    fuzzer = Fuzzer(FakeTarget(), log=lambda text: None)
+    assert fuzzer.load_corpus(path) == 3
+    # The long case has only states that the two short cases have.
+    assert [entry.case.keys for entry in fuzzer.corpus] == [["UP"], ["DOWN", "LEFT"]]
+    # The menu walk still runs after a load.
+    fuzzer.fuzz(max_executions=20)
+    assert (False, ("DOWN", "RIGHT")) in fuzzer.seen_cases
+
+
+@pytest.mark.unit
+def test_a_key_script_keeps_events_and_the_start_state(tmp_path):
+    case = TestCase(["UP", "@GPS_LOST", "RIGHT"], warm=True)
+    failure = Failure(kind="exception", signature="exception X", message="x", step=2)
+    fuzzer = Fuzzer(FakeTarget(), log=lambda text: None)
+    fuzzer.findings["exception X"] = type(
+        "F", (), {"failure": failure, "case": case, "original_length": 9}
+    )()
+    (path,) = write_findings(fuzzer.findings, tmp_path)
+    lines = path.read_text().splitlines()
+    # The app's script reader takes each line without "#" for a key.
+    assert [line for line in lines if not line.startswith("#")] == ["UP", "RIGHT"]
+    assert read_script(path) == case
+
+
+@pytest.mark.unit
+def test_branch_coverage_counts_a_new_branch_and_a_new_loop_count():
+    namespace: dict = {}
+    source = (
+        "def probe(n, flag):\n"
+        "    for _ in range(n):\n"
+        "        pass\n"
+        "    if flag:\n"
+        "        return 1\n"
+        "    return 0\n"
+    )
+    exec(compile(source, "<fuzz-branch-probe>", "exec"), namespace)
+    probe = namespace["probe"]
+
+    with BranchCoverage("<fuzz-branch-probe>") as coverage:
+        probe(1, False)
+        assert coverage.take_new() > 0
+        probe(1, False)
+        assert coverage.take_new() == 0
+        probe(1, True)  # the other side of the if
+        assert coverage.take_new() > 0
+        probe(5, True)  # the loop runs more often
+        assert coverage.take_new() > 0
+        probe(5, True)
+        assert coverage.take_new() == 0
+
+
+class FakeSolveState:
+    def __init__(self, solved):
+        self.solved = solved
+
+    def solve_state(self):
+        return self.solved
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("solved, pixel", [(True, 256.0), (False, -1.0)])
+def test_align_stub_answers_at_once(solved, pixel):
+    responses: queue.Queue = queue.Queue()
+    commands = _AlignQueue(FakeSolveState(solved), responses)
+    commands.put(AlignOnRaDec(ra=10.0, dec=20.0))
+    assert responses.get_nowait().x_target == pixel
 
 
 @pytest.mark.unit
@@ -298,8 +428,87 @@ def test_harness_reports_an_exception_with_its_step(harness, monkeypatch):
     "keys,warm,bug", REGRESSION_CASES, ids=[c[2][:30] for c in REGRESSION_CASES]
 )
 def test_fixed_findings_stay_fixed(harness, keys, warm, bug):
-    result = harness.run(keys, warm=warm, force_escape_check=True)
+    result = harness.run(keys, warm=warm, force_checks=True)
     assert result.failure is None, f"{bug}\n{result.failure.detail}"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("warm", [False, True])
+def test_harness_runs_each_event_on_the_top_menu(harness, warm):
+    result = harness.run(EVENTS + ["UP"], warm=warm, force_checks=True)
+    assert result.failure is None, result.failure.detail
+    # @PUSH_OBJECT opened the recent list.
+    assert len(result.end_state) == 2
+
+
+@pytest.mark.integration
+def test_events_change_what_the_ui_reads(harness):
+    harness.reset(warm=True)
+    state = harness.shared_state
+    harness.press("@GPS_LOST")
+    assert not state.location().lock
+    harness.press("@SOLVE_LOST")
+    assert not state.solve_state()
+    harness.press("@SOLVE")
+    assert state.solve_state()
+    harness.press("@BATTERY_LOW")
+    assert state.battery().state_of_charge_pct == 4
+
+
+@pytest.mark.integration
+def test_harness_reports_a_logged_exception_at_warning_level(harness, monkeypatch):
+    def handled(self):
+        try:
+            raise RuntimeError("boom")
+        except RuntimeError:
+            logging.getLogger("UI").warning("could not do it", exc_info=True)
+
+    monkeypatch.setattr(type(harness.menu_manager.stack[0]), "key_plus", handled)
+    result = harness.run(["PLUS"], warm=False)
+    assert result.failure is not None
+    assert result.failure.kind == "logged-error"
+
+
+@pytest.mark.integration
+def test_harness_reports_a_blank_screen(harness, monkeypatch):
+    def blank(self):
+        self.clear_screen()
+
+    monkeypatch.setattr(type(harness.menu_manager.stack[0]), "update", blank)
+    result = harness.run(["UP"], warm=False)
+    assert result.failure is not None
+    assert result.failure.kind == "blank-screen"
+
+
+@pytest.mark.integration
+def test_harness_reports_a_module_that_stays_in_memory(harness, monkeypatch):
+    kept = []
+    menu = type(harness.menu_manager.stack[0])
+    real_update = menu.update
+
+    def update(self, force=False):
+        kept.append(self)
+        return real_update(self, force)
+
+    monkeypatch.setattr(menu, "update", update)
+    result = harness.run(["RIGHT"], warm=False, force_checks=True)
+    assert result.failure is not None
+    assert result.failure.kind == "leak"
+    kept.clear()
+    monkeypatch.undo()
+    assert harness.run(["RIGHT"], warm=False, force_checks=True).failure is None
+
+
+@pytest.mark.integration
+def test_harness_tells_what_each_key_found():
+    with Coverage() as coverage, UIHarness(coverage=coverage.take_new) as ui:
+        first = ui.run(["RIGHT", "LEFT"], warm=False)
+        second = ui.run(["RIGHT", "LEFT"], warm=False)
+    assert [step.key for step in first.trace] == ["RIGHT", "LEFT"]
+    assert first.trace[0].new_coverage > 0
+    assert first.trace[0].screen == first.trace[1].screen.replace("Object", "Text")
+    assert first.new_coverage >= sum(step.new_coverage for step in first.trace)
+    assert second.new_coverage == 0
 
 
 @pytest.mark.integration
@@ -309,16 +518,14 @@ def test_fuzz_campaign_finds_no_new_failures(tmp_path):
     It fails on a finding that is not in KNOWN_FINDINGS. The finding is
     written as a .pfs key script; the failure message names it.
     """
-    # The fuzzer collects errors itself; printing every UI warning would
-    # only slow the campaign.
-    logging.disable(logging.WARNING)
+    # The fuzzer collects the errors and the warnings itself; the INFO
+    # records would only slow the campaign.
+    logging.disable(logging.INFO)
     try:
-        with UIHarness() as ui, LineCoverage("/PiFinder/") as coverage:
-            fuzzer = Fuzzer(
-                ui, seed=CAMPAIGN_SEED, new_lines=coverage.take_new, log=print
-            )
+        with Coverage() as coverage, UIHarness(coverage=coverage.take_new) as ui:
+            fuzzer = Fuzzer(ui, seed=CAMPAIGN_SEED, log=print)
             started = time.monotonic()
-            stats = fuzzer.fuzz(seconds=CAMPAIGN_SECONDS)
+            stats = fuzzer.fuzz(max_executions=CAMPAIGN_RUNS)
             print(stats.summary(), f"in {time.monotonic() - started:.0f}s")
     finally:
         logging.disable(logging.NOTSET)
