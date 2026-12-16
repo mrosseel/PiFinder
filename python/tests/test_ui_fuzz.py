@@ -506,6 +506,17 @@ def test_harness_reports_a_module_that_stays_in_memory(harness, monkeypatch):
 
 
 @pytest.mark.integration
+def test_a_kept_log_record_is_not_a_leak(harness, caplog):
+    """The software screen logs a warning with an exception from its worker
+    thread. caplog keeps that record until the test ends."""
+    keys = ["DOWN", "DOWN", "DOWN", "RIGHT", "DOWN", "DOWN", "DOWN", "DOWN", "RIGHT"]
+    with caplog.at_level(logging.WARNING):
+        result = harness.run(keys, warm=False, force_checks=True)
+    assert "Software update check failed" in caplog.text
+    assert result.failure is None
+
+
+@pytest.mark.integration
 def test_harness_tells_what_each_key_found():
     with Coverage() as coverage, UIHarness(coverage=coverage.take_new) as ui:
         first = ui.run(["RIGHT", "LEFT"], warm=False)
