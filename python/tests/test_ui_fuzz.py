@@ -45,6 +45,13 @@ KNOWN_FINDINGS: dict[str, str] = {}
 # so a fixed bug stays fixed. (keys, warm start, what the bug was)
 REGRESSION_CASES = [
     (
+        ["DOWN", "DOWN", "DOWN", "RIGHT", "DOWN", "DOWN", "DOWN", "RIGHT"]
+        + ["POWER_BTN"],
+        False,
+        "Console singleton: the console of an earlier run opened the shutdown "
+        "menu on the menu manager of that run.",
+    ),
+    (
         ["UP", "UP", "RIGHT", "DOWN", "RIGHT", "PLUS", "SQUARE", "LEFT"],
         False,
         "Align with no solve: an arrow key in align mode indexed "

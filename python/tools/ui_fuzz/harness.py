@@ -66,7 +66,7 @@ from PiFinder.types.positioning import (
     SolveSource,
 )
 import PiFinder.ui as ui_pkg
-from PiFinder.ui import callbacks, menu_structure, sqm_calibration
+from PiFinder.ui import callbacks, console, menu_structure, sqm_calibration
 from PiFinder.ui.base import UIModule
 from PiFinder.ui.menu_manager import MenuManager
 from PiFinder.ui.text_menu import UITextMenu
@@ -208,6 +208,15 @@ class _ErrorCollector(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         if record.levelno >= logging.ERROR or record.exc_info:
             self.records.append(record)
+
+
+def _forget_console() -> None:
+    """Removes the console screen that its singleton keeps. The app has one
+    menu manager, so one console is correct there. A console that stays here
+    acts on the menu manager of the run that made it."""
+    for cell in console.UIConsole.__closure__ or ():
+        if isinstance(cell.cell_contents, dict):
+            cell.cell_contents.clear()
 
 
 def _text_args_factory(make: Callable[..., logging.LogRecord]) -> Callable:
@@ -503,6 +512,7 @@ class UIHarness:
         # The menu tree is a module global. A module instance that stays in
         # it would reach the tests that run after this harness.
         _clear_module_state(menu_structure.pifinder_menu)
+        _forget_console()
         if self.catalogs is not None:
             for catalog in self.catalogs.get_catalogs(only_selected=False):
                 timer = getattr(catalog, "_timer", None)
@@ -650,6 +660,7 @@ class UIHarness:
             (self._sandbox / name).unlink(missing_ok=True)
         shutil.copy(self._pristine_config, self._sandbox / "config.json")
         _clear_module_state(menu_structure.pifinder_menu)
+        _forget_console()
         UIModule.message_until = 0.0
         self._modules.clear()
         self._solves = 0
