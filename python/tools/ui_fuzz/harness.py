@@ -210,6 +210,25 @@ class _ErrorCollector(logging.Handler):
             self.records.append(record)
 
 
+def _text_args_factory(make: Callable[..., logging.LogRecord]) -> Callable:
+    """A log record factory that keeps an exception in the arguments as its
+    text. An exception holds the frames of its traceback, and a frame holds
+    its screen. The app sends each record through a queue, which makes the
+    text at once. A handler that keeps the records (pytest has one) would
+    hold the screen, and the leak check would report it."""
+
+    def factory(*args: Any, **kwargs: Any) -> logging.LogRecord:
+        record = make(*args, **kwargs)
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                str(arg) if isinstance(arg, BaseException) else arg
+                for arg in record.args
+            )
+        return record
+
+    return factory
+
+
 # Modules whose item name is the name of an object: one state per class,
 # not one per object, or every object would be a new state.
 _OBJECT_SCREENS = {"UIObjectDetails", "UILog"}
@@ -592,6 +611,9 @@ class UIHarness:
         root = logging.getLogger()
         root.addHandler(self._errors)
         self._stack.callback(root.removeHandler, self._errors)
+        make = logging.getLogRecordFactory()
+        logging.setLogRecordFactory(_text_args_factory(make))
+        self._stack.callback(logging.setLogRecordFactory, make)
 
     def _restore_gettext(self) -> None:
         if self._saved_gettext is None:
