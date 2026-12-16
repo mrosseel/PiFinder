@@ -66,7 +66,7 @@ from PiFinder.types.positioning import (
     SolveSource,
 )
 import PiFinder.ui as ui_pkg
-from PiFinder.ui import callbacks, menu_structure
+from PiFinder.ui import callbacks, menu_structure, sqm_calibration
 from PiFinder.ui.base import UIModule
 from PiFinder.ui.menu_manager import MenuManager
 from PiFinder.ui.text_menu import UITextMenu
@@ -126,6 +126,10 @@ ESCAPE_CHECK_EVERY = 16
 # The leak check collects garbage, which is slow, so it runs on every
 # LEAK_CHECK_EVERY run.
 LEAK_CHECK_EVERY = 64
+# The leak check waits for the threads of the screens, but not for a timer
+# with an interval above SHORT_TIMER seconds, and for TIMER_WAIT seconds at most.
+SHORT_TIMER = 1.0
+TIMER_WAIT = 20.0
 # A stack deeper than this means a screen keeps pushing screens.
 MAX_STACK_DEPTH = 40
 
@@ -292,6 +296,28 @@ RAW_DARK_ADU_PER_SECOND = 8.0
 RAW_READ_NOISE_ADU = 2.5
 
 
+class _SkipClock:
+    """The ``time`` module for a screen that waits in a loop of sleeps.
+
+    The SQM calibration waits up to 8 seconds for a camera frame, with a
+    sleep in each pass. With a camera that gives no frame, each wait would
+    take the full 8 seconds. Here a sleep takes no time and moves this clock
+    forward, so the wait ends at once and the screen reports its timeout.
+    """
+
+    def __init__(self) -> None:
+        self._skipped = 0.0
+
+    def time(self) -> float:
+        return time.time() + self._skipped
+
+    def sleep(self, seconds: float) -> None:
+        self._skipped += seconds
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
+
+
 class _CameraQueue(queue.Queue):
     """A camera command queue that answers a capture request at once.
 
@@ -375,6 +401,22 @@ class _AlignQueue(queue.Queue):
             self._responses.put(AlignedResult(y_target=pixel, x_target=pixel))
 
 
+def _join_short_threads(known: "weakref.WeakSet[threading.Thread]") -> None:
+    """Waits for the short threads that screens started: all threads that are
+    not in ``known``, but no timer with an interval above SHORT_TIMER. Such a
+    thread holds its screen until it ends (the text entry waits 250 ms, then
+    searches all catalogs in the timer thread; the software screen gets the
+    manifest in a worker thread). That is not a leak. This is a function of
+    its own, so no local name holds a thread after the wait."""
+    deadline = time.monotonic() + TIMER_WAIT
+    for thread in threading.enumerate():
+        if thread in known or thread is threading.current_thread():
+            continue
+        if isinstance(thread, threading.Timer) and thread.interval > SHORT_TIMER:
+            continue
+        thread.join(max(0.0, deadline - time.monotonic()))
+
+
 class UIHarness:
     """Runs key sequences against a headless PiFinder UI.
 
@@ -409,6 +451,8 @@ class UIHarness:
         self._runs = 0
         # The modules made since the last reset.
         self._modules: weakref.WeakSet[UIModule] = weakref.WeakSet()
+        # The threads that are not from a screen: they ran before the first key.
+        self._known_threads: weakref.WeakSet[threading.Thread] = weakref.WeakSet()
         self._config: Optional[Config] = None
         self._solves = 0
         self._stack = contextlib.ExitStack()
@@ -433,6 +477,7 @@ class UIHarness:
         except BaseException:
             self._stack.close()
             raise
+        self._known_threads.update(threading.enumerate())
         return self
 
     def __exit__(self, *exc: object) -> None:
@@ -471,6 +516,7 @@ class UIHarness:
 
         enter(mock.patch("timezonefinder.TimezoneFinder", _StubTimezoneFinder))
         enter(mock.patch("time.sleep", lambda *a, **k: None))
+        enter(mock.patch.object(sqm_calibration, "time", _SkipClock()))
 
         fake_response = mock.Mock(text="1.0.0", status_code=200)
         enter(
@@ -903,11 +949,7 @@ class UIHarness:
         self.reset(warm)
         gc.collect()
         if old:
-            # A timer that a screen started holds the screen until it ends
-            # (the search of the text entry: 250 ms). That is not a leak.
-            for thread in threading.enumerate():
-                if isinstance(thread, threading.Timer):
-                    thread.join(1.0)
+            _join_short_threads(self._known_threads)
             gc.collect()
         leaked = sorted({type(module).__name__ for module in old})
         if not leaked:
