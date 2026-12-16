@@ -10,9 +10,18 @@ for the first time, or more often than any step before: a loop that runs
 twice is not the same path as a loop that runs once.
 """
 
+import os
 import sys
+import threading
+from pathlib import Path
 from types import CodeType
 from typing import Any
+
+import PiFinder
+
+# The folder of the PiFinder package. A match on the name alone also takes
+# the installed packages when the checkout folder has the name PiFinder.
+_PACKAGE_DIR = str(Path(PiFinder.__file__).resolve().parent) + os.sep
 
 # Tool ids that other tools do not normally claim. COVERAGE_ID is first, but
 # coverage.py may hold it.
@@ -25,10 +34,14 @@ class LineCoverage:
     def __init__(self, path_fragment: str) -> None:
         self._path_fragment = path_fragment
         self._tool_id: int | None = None
+        self._thread = 0
         self._new: list[tuple[str, int]] = []
         self.total = 0
 
     def start(self) -> None:
+        # Only the thread that starts the coverage counts. A timer thread of
+        # the app runs code at a random moment, which is not a result of a key.
+        self._thread = threading.get_ident()
         mon = sys.monitoring
         for tool_id in _CANDIDATE_TOOL_IDS:
             if mon.get_tool(tool_id) is None:
@@ -50,8 +63,11 @@ class LineCoverage:
         self._tool_id = None
 
     def _on_line(self, code: CodeType, line: int) -> Any:
-        if self._path_fragment in code.co_filename:
-            self._new.append((code.co_filename, line))
+        if self._path_fragment not in code.co_filename:
+            return sys.monitoring.DISABLE
+        if threading.get_ident() != self._thread:
+            return None
+        self._new.append((code.co_filename, line))
         return sys.monitoring.DISABLE
 
     def take_new(self) -> int:
@@ -79,6 +95,7 @@ class BranchCoverage:
     def __init__(self, path_fragment: str) -> None:
         self._path_fragment = path_fragment
         self._tool_id: int | None = None
+        self._thread = 0
         # (id of the code object, from offset, to offset) -> count in this step
         self._counts: dict[tuple[int, int, int], int] = {}
         self._seen: set[tuple[tuple[int, int, int], int]] = set()
@@ -87,6 +104,9 @@ class BranchCoverage:
         self.total = 0
 
     def start(self) -> None:
+        # Only the thread that starts the coverage counts. A timer thread of
+        # the app runs code at a random moment, which is not a result of a key.
+        self._thread = threading.get_ident()
         mon = sys.monitoring
         for tool_id in _CANDIDATE_TOOL_IDS:
             if mon.get_tool(tool_id) is None:
@@ -108,6 +128,8 @@ class BranchCoverage:
         self._tool_id = None
 
     def _on_branch(self, code: CodeType, source: int, destination: int) -> Any:
+        if threading.get_ident() != self._thread:
+            return None
         code_id = id(code)
         if code_id not in self._codes:
             if self._path_fragment not in code.co_filename:
@@ -143,8 +165,8 @@ class Coverage:
     """Line coverage of all PiFinder code and branch coverage of the UI."""
 
     def __init__(self) -> None:
-        self.lines = LineCoverage("/PiFinder/")
-        self.branches = BranchCoverage("/PiFinder/ui/")
+        self.lines = LineCoverage(_PACKAGE_DIR)
+        self.branches = BranchCoverage(_PACKAGE_DIR + "ui" + os.sep)
 
     def take_new(self) -> int:
         return self.lines.take_new() + self.branches.take_new()

@@ -74,6 +74,12 @@ REGRESSION_CASES = [
         "digits to the date parser.",
     ),
     (
+        ["RIGHT", "RIGHT", "5", "DOWN", "DOWN", "DOWN", "RIGHT"] + ["DOWN"] * 7,
+        False,
+        "Object details: an object with a catalog size of 0 made "
+        "pydeepskylog log an error for the contrast reserve.",
+    ),
+    (
         ["DOWN", "RIGHT", "LNG_SQUARE", "LEFT", "SQUARE", "SQUARE"]
         + ["UP"] * 22
         + ["SQUARE", "UP", "UP"],
