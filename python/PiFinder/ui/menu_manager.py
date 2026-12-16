@@ -232,7 +232,10 @@ class MenuManager:
     def _cut_stack(self, depth: int) -> None:
         """Keeps the bottom ``depth`` screens. A running slide animation
         stops: the screens it slides may be gone."""
-        self.stack[-1].inactive()
+        # Each removed screen gets inactive(), the top one first: a screen
+        # below the top can hold a camera exposure that it must restore.
+        for ui_module in reversed(self.stack[depth:]):
+            ui_module.inactive()
         self.stack = self.stack[:depth]
         self.stack[-1].active()
         self._stack_anim_counter = 0
@@ -460,7 +463,6 @@ class MenuManager:
             # overrided by UIModule to perform some action before
             # being unloaded, or return False to prevent unload
             if self.stack[-1].key_left():
-                self.stack[-1].inactive()
                 self.remove_from_stack()
 
     def key_up(self):
