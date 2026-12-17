@@ -5,6 +5,20 @@
     "unstable": [
       {
         "available": true,
+        "built_at": "2026-12-17T09:03:07+00:00",
+        "kind": "pr",
+        "label": "PR#219-5beb7e6",
+        "notes": "One PR for the WiFi security work and the diagnostics. The two share code (the QR helper in `ui/value_screen.py`, the `qrcode` package, `private_screen`), so they go to `nixos` together.\n\nThis PR replaces three draft PRs. Their descriptions have the full details and the screenshots:\n\n- #196 Unique WiFi and login passwords for each new PiFinder (ADR 0055)\n- #202 WiFi network list on the Network page\n- #204 Diagnostics for support (ADR 0056)\n\nThis PR is a draft. It is not for a merge now.\n\n## What the user gets\n\n- **A new SD image** makes a random AP name, a random WPA2 passphrase and a random login password at the first boot. An update or a migration keeps the AP and the password as they are.\n- **Start > Connect WiFi** and **Start > Web Login** show QR codes for a phone.\n- **The Network page** lists the WiFi networks that the PiFinder sees. The user selects one and enters its password.\n- **Tools > Diagnostics > Report** shows a summary as text, as QR photo pages, or as a 10 s QR video. The web interface has a zip download, a debug logging switch and a faster live log.\n\n## Changes after the three PRs\n\n- **The SSID and password rules of IEEE 802.11** are in `wifi_spec.py`. A name is 1 to 32 bytes of any value. A WPA password is 8 to 63 ASCII characters, or a key of 64 hexadecimal digits. The scan list keeps the bytes of each name, so a name that is not UTF-8 is saved with its true bytes.\n- **The AP name and the hostname are not in `PiFinder_data`.** They are in `/var/lib/pifinder/ap/name` and `/var/lib/pifinder/host/name`. `PiFinder_data` is a guest Samba share, and a boot service reads these files as root. A guest could put a link to `/etc/shadow` there, and the service then sent its first line as the WiFi name or the hostname.\n  - This also fixes a boot fault: the review fix of #196 read the name with `runuser \u2026 sh`, and the service had no `sh`. A new SD image then got no AP name.\n  - `pifinder-hostname-move` moves an old `PiFinder_data/hostname` once, as the `pifinder` user. It does not follow a link.\n- **Backup and restore.**\n  - The backup holds every setting that the user set: `config.json`, `observations.db`, `obslists/*`, the WiFi mode, the SQM calibrations, the AP name, the hostname, the WiFi country and the data pack selection.\n  - A restore writes only the user files. Before, it extracted any path of the zip to `/`. The other settings go through the checks of the Network page.\n  - The web download and the web upload stay in memory. Neither one touches the guest share.\n  - The web download also has the AP passphrase and the saved WiFi networks with their passwords. The Tools page tells the user to keep the file in a safe place. A restore saves the networks without activating them, so the browser keeps its connection.\n  - **Tools > Backup** on the PiFinder writes `PiFinder_backup.zip` to `PiFinder_data`. The user copies it from the Samba share. This zip has no WiFi passwords, and the PiFinder says so when it writes it.\n  - No backup has the login password. The device keeps only its hash.\n  - A backup or a restore does not follow a link that a guest put in the share.\n- **The diagnostics screen** keeps the text and the photo pages when the video fails, and shows the error in video mode.\n\n## Tests\n\n- Unit and smoke tests: 3661 pass. ruff and mypy are clean.\n- VM tests `ap-security`, `first-password`, `diagnostics`, `migration-wifi` and `migration-wifi-random` pass on x86_64. `ap-security` has two new subtests: the hostname moves once, and a link in `PiFinder_data` gives nothing.\n- Not run: `migration-e2e` and `sd-image-e2e`, the Selenium tests, and a test on a real device.\n\n## To do on a device\n\n- A new SD image: the AP name, the passphrase, Connect WiFi and Web Login.\n- An update of a device that has `PiFinder_data/hostname`: the hostname stays.\n- A backup on one device and a restore on another, from the web and from Tools > Backup.\n- Phone photos and a phone video of the QR codes on the OLED and the LCD.\n- The time to make the video frames on a Pi 4.\n- A human check of the AI translations (`grep -rn AI-TRANSLATED python/locale`).\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)",
+        "number": 219,
+        "source_ref": "feat/wifi-diagnostics",
+        "source_repo": "mrosseel/PiFinder",
+        "source_sha": "5beb7e6b01b87b06176cf465c5a8d65aabc159f6",
+        "store_path": "/nix/store/w5wrpr6gbwsmdmc88pfj8q0w8s89gii2-nixos-system-pifinder-26.05.20261105.c56a87d",
+        "title": "WiFi security and diagnostics",
+        "version": "PR#219-5beb7e6"
+      },
+      {
+        "available": true,
         "built_at": "2026-11-09T15:11:24+00:00",
         "kind": "pr",
         "label": "PR#120-f30ca70",
@@ -327,6 +341,6 @@
       }
     ]
   },
-  "generated_at": "2026-11-09T15:11:25+00:00",
+  "generated_at": "2026-12-17T09:03:08+00:00",
   "schema": 1
 }
