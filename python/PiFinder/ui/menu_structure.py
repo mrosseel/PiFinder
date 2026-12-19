@@ -22,6 +22,9 @@ from PiFinder.ui.obs_list import UIObsList
 from PiFinder.ui.locationentry import UILocationEntry
 from PiFinder.ui.radec_entry import UIRADecEntry
 from PiFinder.ui.telemetry_list import UITelemetryList
+from PiFinder.ui.diagnostics import UIDiagnostics
+from PiFinder.ui.web_login import UIWebLogin
+from PiFinder.ui.wifi_connect import UIWiFiConnect
 import PiFinder.ui.callbacks as callbacks
 
 
@@ -68,6 +71,15 @@ pifinder_menu = {
                 {
                     "name": _("GPS Status"),
                     "class": UIGPSStatus,
+                },
+                {
+                    "name": _("Connect WiFi"),
+                    "class": UIWiFiConnect,
+                },
+                {
+                    "name": _("Web Login"),
+                    "class": UIWebLogin,
+                    "label": "web_login",
                 },
             ],
         },
@@ -715,6 +727,7 @@ pifinder_menu = {
                 {
                     "name": _("WiFi Mode"),
                     "class": UITextMenu,
+                    "label": "wifi_mode",
                     "select": "single",
                     "value_callback": callbacks.get_wifi_mode,
                     "items": [
@@ -982,6 +995,39 @@ pifinder_menu = {
                 {"name": _("Console"), "class": UIConsole},
                 {"name": _("Software Upd"), "class": UISoftware},
                 {"name": _("Data packs"), "class": UIDataPacks, "label": "data_packs"},
+                {"name": _("Backup"), "callback": callbacks.backup_to_share},
+                {
+                    "name": _("Diagnostics"),
+                    "class": UITextMenu,
+                    "select": "single",
+                    "label": "diagnostics_menu",
+                    "items": [
+                        {
+                            "name": _("Report"),
+                            "class": UIDiagnostics,
+                            "label": "diagnostics",
+                        },
+                        {
+                            "name": _("Debug Log"),
+                            "class": UITextMenu,
+                            "select": "single",
+                            "label": "debug_logging",
+                            "value_callback": callbacks.get_debug_logging,
+                            "items": [
+                                {
+                                    "name": _("On"),
+                                    "value": "on",
+                                    "callback": callbacks.debug_logging_on,
+                                },
+                                {
+                                    "name": _("Off"),
+                                    "value": "off",
+                                    "callback": callbacks.debug_logging_off,
+                                },
+                            ],
+                        },
+                    ],
+                },
                 {
                     "name": _("Test Mode"),
                     "callback": callbacks.activate_debug,
