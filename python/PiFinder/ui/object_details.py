@@ -519,7 +519,7 @@ class UIObjectDetails(UIModule):
             self._load_image()
 
     def active(self):
-        self.activation_time = time.time()
+        self.activation_time = time.monotonic()
 
     def inactive(self):
         # Every way off this screen passes here, so the object is recorded
@@ -779,7 +779,7 @@ class UIObjectDetails(UIModule):
         self.update()
 
     def maybe_add_to_recents(self):
-        if self.activation_time < time.time() - self.__ACTIVATION_TIMEOUT:
+        if self.activation_time < time.monotonic() - self.__ACTIVATION_TIMEOUT:
             self.ui_state.add_recent(self.object)
             self.active()  # reset activation time
 
