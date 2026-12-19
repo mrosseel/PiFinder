@@ -43,6 +43,7 @@ from PiFinder.mount_client.settings import (
     AUTO_PORT,
     MIN_ALT_OFF,
     MountSettings,
+    max_wait_min,
     resolve_usb_port,
 )
 from PiFinder.mount_client.control import (
@@ -224,6 +225,7 @@ class MountControlIndi(MountControlBase):
         log_queue: Optional[Queue],
         settings: MountSettings,
         load_settings: Optional[Callable[[], MountSettings]] = None,
+        load_max_wait: Optional[Callable[[], float]] = None,
         rate_sign_store: Optional[RateSignStore] = None,
         indi_host: str = "localhost",
         indi_port: int = 7624,
@@ -232,6 +234,8 @@ class MountControlIndi(MountControlBase):
         super().__init__(mount_queue, console_queue, shared_state)
         self.settings = settings
         self._load_settings = load_settings or settings_from_config
+        self._load_max_wait = load_max_wait or max_wait_from_config
+        self.max_wait_min = self._load_max_wait()
         self.log_queue = log_queue
         self.indi_host = indi_host
         self.indi_port = indi_port
@@ -336,8 +340,10 @@ class MountControlIndi(MountControlBase):
     def reload_settings(self) -> None:
         """Apply changed settings at once: stop a move, disconnect, change
         the driver if the model changed, and connect again if mount control
-        is on. A change of only LIVE_FIELDS (the altitude limit, keep
+        is on. The longest wait at a meet point changes without a new
+        connection. A change of only LIVE_FIELDS (the altitude limit, keep
         centred, tracking) keeps the connection."""
+        self.max_wait_min = self._load_max_wait()
         new = self._load_settings()
         if new == self.settings:
             return
@@ -1633,6 +1639,10 @@ def split_address(address: str) -> Tuple[str, str]:
 
 def settings_from_config() -> MountSettings:
     return MountSettings.from_config(config.Config())
+
+
+def max_wait_from_config() -> float:
+    return max_wait_min(config.Config())
 
 
 def run(

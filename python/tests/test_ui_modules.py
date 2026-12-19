@@ -69,7 +69,7 @@ from PIL import Image
 import PiFinder.i18n  # noqa: F401
 
 import PiFinder.ui as ui_pkg
-from PiFinder import utils
+from PiFinder import data_packs, object_images, utils
 from PiFinder.catalogs import CatalogBuilder, CatalogFilter, Catalogs
 from PiFinder.config import Config
 from PiFinder.displays import get_display
@@ -83,6 +83,8 @@ from PiFinder.types.positioning import (
     SolveSource,
 )
 from PiFinder.keyboard_interface import KeyboardInterface
+from PiFinder.object_images import poss_provider
+from PiFinder.object_images.image_base import ImageType
 from PiFinder.ui import callbacks, menu_structure, mount_page, object_details
 from PiFinder.ui.base import UIModule
 from PiFinder.ui.menu_manager import MenuManager, find_menu_by_label
@@ -305,6 +307,7 @@ def _sandbox_data_dir(tmp_path_factory):
         mock.patch.object(utils, "data_dir", sandbox),
         mock.patch.object(utils, "observations_db", sandbox / "observations.db"),
         mock.patch.object(utils, "debug_dump_dir", sandbox / "solver_debug_dumps"),
+        mock.patch.object(utils, "satellite_data_dir", sandbox / "satellites"),
     ):
         yield sandbox
 
@@ -406,9 +409,45 @@ def _no_comet_download():
 
     with (
         mock.patch.object(
+            comets,
+            "check_if_comet_download_needed",
+            return_value=(False, "test environment"),
+        ),
+        mock.patch.object(
             comets, "comet_data_download", return_value=(False, None, None)
         ),
         mock.patch.object(CometCatalog, "_start_background_retry", lambda self: None),
+    ):
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_asteroid_download():
+    """Keep the UI harness hermetic while building AsteroidCatalog."""
+    import PiFinder.asteroids as asteroids
+
+    with (
+        mock.patch.object(
+            asteroids,
+            "check_asteroid_download_needed",
+            return_value=(False, "test environment"),
+        ),
+        mock.patch.object(asteroids, "download_asteroid_year"),
+    ):
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_satellite_download():
+    """Stop the "Sat groups" menu from downloading a CelesTrak group.
+
+    The key sweep selects a group, and a selected group without a file
+    starts a download thread.
+    """
+    import PiFinder.satellites as satellites
+
+    with mock.patch.object(
+        satellites, "refresh_groups", return_value=satellites.GroupRefresh("failed")
     ):
         yield
 
@@ -842,7 +881,7 @@ def test_object_details_mount_keys(
     assert module.object_display_mode == object_details.DM_MOUNT
     module.cycle_display_mode()
     assert module.object_display_mode == object_details.DM_LOCATE
-    assert module.marking_menu is module._object_marking_menu
+    assert module.marking_menu is module._default_marking_menu
 
     # The square key reaches the mount key page, and it renders.
     for _step in range(6):
@@ -1152,12 +1191,12 @@ def test_object_details_next_and_prev(display, camera_image, catalogs, monkeypat
 def test_object_details_next_follows_a_moving_object(
     display, camera_image, catalogs, monkeypatch
 ):
-    """Confirmed Next on a moving object (a comet) starts the follow, as
-    key 5 does."""
+    """Confirmed Next on a moving object (a satellite) starts the follow,
+    as key 5 does."""
     module, objects, mount_queue = _next_prev_module(
         display, camera_image, catalogs, monkeypatch
     )
-    follow = {"type": "follow_target", "kind": "samples", "name": "C/2026 A1"}
+    follow = {"type": "follow_target", "kind": "satellite", "name": "ISS"}
     monkeypatch.setattr(
         object_details,
         "follow_command",
@@ -1487,6 +1526,63 @@ def test_the_mount_status_page(display, camera_image, catalogs, monkeypatch):
     cfg.set_option("mount_control", False)
     module.update()
     assert layout.object_text == ["Mount control off"]
+
+
+@pytest.mark.integration
+def test_object_details_no_image_screen(
+    display, camera_image, catalogs, sample_object, monkeypatch, tmp_path
+):
+    """An object with no POSS image and no Gaia chart: the image view shows
+    the way to the Data packs screen, then the download progress of the
+    catalog-images pack, then the image when the pack has it."""
+    monkeypatch.setattr(object_images, "gaia_catalog_dir", lambda: None)
+    monkeypatch.setattr(poss_provider, "resolve_image_name", lambda obj, source: "")
+    status: dict = {"entry": None}
+    monkeypatch.setattr(
+        object_details, "catalog_images_status", lambda: status["entry"]
+    )
+
+    module = UIObjectDetails(
+        display,
+        camera_image,
+        _make_shared_state("warm"),
+        _make_command_queues(),
+        Config(),
+        catalogs,
+        item_definition=_build_dynamic_item_definition(
+            "UIObjectDetails", sample_object
+        ),
+    )
+    module.object_display_mode = object_details.DM_IMAGE
+    module.update_object_info()
+    module.update()
+    assert module._image_missing
+    assert module._no_image_lines == [
+        "No image",
+        f"Hold {module._SQUARE_} then {module._RIGHT_ARROW}:",
+        "Data packs",
+    ]
+    no_image = module.object_image.copy()
+    assert no_image.getbbox() is not None
+
+    # A download of the pack starts: the screen shows its progress.
+    status["entry"] = {"state": data_packs.DOWNLOADING, "done": 37, "total": 100}
+    module._image_checked -= 2
+    module.update()
+    assert module._no_image_lines == ["Downloading 37%"]
+    assert module.object_image.tobytes() != no_image.tobytes()
+
+    # The pack has the image now: the image view shows it.
+    image_path = tmp_path / "NGC1_POSS.jpg"
+    Image.new("RGB", (1024, 1024), (90, 90, 90)).save(image_path)
+    monkeypatch.setattr(
+        poss_provider, "resolve_image_name", lambda obj, source: str(image_path)
+    )
+    module._image_checked -= 2
+    module.update()
+    assert not module._image_missing
+    assert module._no_image_lines == []
+    assert module.object_image.image_type == ImageType.POSS
 
 
 @pytest.mark.integration
