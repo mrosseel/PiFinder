@@ -1,3 +1,4 @@
+# Test of the dev shell cache miss (not for merge).
 # Classic-nix entry point for the devShell, used by direnv (.envrc: `use nix`).
 #
 # `use flake` would copy the entire working tree (~1.3 GB: astro_data, images,
