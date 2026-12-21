@@ -32,3 +32,4 @@ let
   flake = import flake-compat { inherit src; };
 in
 flake.defaultNix.devShells.${builtins.currentSystem}.default
+# Test line 1 for the dev shell cache key.
