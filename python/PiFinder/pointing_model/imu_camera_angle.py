@@ -15,12 +15,19 @@ C is the error of the fixed rotation (the correction). A fit over the last
 pushes gives C. This is the hand-eye calibration problem. Tak Kaneko solves
 it for PiFinder in https://github.com/brickbots/PiFinder/pull/484.
 
-A wrong rotation makes the position worse, so there are four checks:
+The fixed rotation comes from the PiFinder Type setting, and PiFinder trusts
+that setting. It corrects a small error only. A large error means a wrong type
+or a tilted camera: PiFinder then keeps the fixed rotation and shows a message.
+
+A wrong rotation makes the position worse, so there are five checks:
 
 * The size of a turn does not depend on C. A push where the two sizes differ
   has a wrong IMU sample or a wrong solve, and does not count (_same_size).
 * The fit starts from the fixed rotation, and one bad push has little weight.
-* A correction above MAX_CORRECTION_DEG is not in use.
+* A correction above MAX_CORRECTION_DEG is not in use (least_error_deg).
+* When the camera turned, the last pushes do not fit the pushes before them.
+  PiFinder then drops the older ones and goes back to the fixed rotation, and
+  the new correction must prove itself again (_camera_turned).
 * The correction predicts each push before it learns from it. The errors of
   these predictions are the proof. PiFinder starts with the fixed rotation and
   blends the correction in slowly, as far as the proof goes (_proven_part). A
@@ -62,6 +69,14 @@ PUSH_NOISE_PART = 0.01
 SIZE_NOISE_DEG = 1.0
 SIZE_NOISE_PART = 0.1
 MAX_CORRECTION_DEG = 10.0
+# The check for a larger error is over the last LARGE_PUSHES, but not fewer than
+# MIN_LARGE.
+LARGE_PUSHES = 10
+MIN_LARGE = 5
+# The camera turned: the last TURN_PUSHES fit their own correction better than
+# the correction of the older pushes, by more than TURN_LOSS (sum of _loss).
+TURN_PUSHES = 6
+TURN_LOSS = 12.0
 # The proof is over the last PROOF_PUSHES, or over all when there are fewer, but
 # not fewer than MIN_PROOF.
 PROOF_PUSHES = 30
@@ -77,7 +92,6 @@ BLEND_STEP = 0.1
 # The gain over this number of the last pushes must not be negative.
 STOP_PUSHES = 4
 
-_SIDEREAL_RAD_S = 2.0 * math.pi / 86164.1
 _BORESIGHT = np.array([0.0, 0.0, 1.0])
 
 
@@ -97,13 +111,49 @@ def _same_size(camera: np.ndarray, imu: np.ndarray) -> bool:
     return abs(size - other) <= SIZE_NOISE_DEG + SIZE_NOISE_PART * size
 
 
+def _noise(camera: np.ndarray) -> np.ndarray:
+    """The usual error of each push (radians)."""
+    return math.radians(PUSH_NOISE_DEG) + PUSH_NOISE_PART * np.linalg.norm(
+        camera, axis=1
+    )
+
+
+def _loss(correction: np.ndarray, camera: np.ndarray, imu: np.ndarray) -> float:
+    """How badly the correction fits the pushes (Cauchy, as in the fit)."""
+    rest = np.linalg.norm(imu - camera @ _turn(correction).T, axis=1)
+    return float(np.sum(4.0 * np.log1p((rest / _noise(camera) / 2.0) ** 2)))
+
+
+def least_error_deg(camera: np.ndarray, imu: np.ndarray) -> float:
+    """The error of the fixed rotation is this large or larger.
+
+    The angle between the turn of the camera and of the IMU is never larger
+    than the error. This holds for each error up to 180 degrees, where the fit
+    can stop at a wrong small correction. It is the median of the pushes, each
+    without the angle that its noise can give."""
+    size = np.linalg.norm(camera, axis=1)
+    cosine = np.sum(camera * imu, axis=1) / size / np.linalg.norm(imu, axis=1)
+    angle = np.arccos(np.clip(cosine, -1.0, 1.0))
+    return math.degrees(float(np.median(angle - 2.0 * _noise(camera) / size)))
+
+
+def whole_error_deg(camera: np.ndarray, imu: np.ndarray) -> float:
+    """The error of the fixed rotation, from a fit that finds large errors too.
+
+    Pushes around one axis fit many rotations. The small part toward no error
+    selects the smallest of them."""
+    toward_none = 0.001 * np.sum(camera**2) * np.eye(3)
+    u, _s, vt = np.linalg.svd(imu.T @ camera + toward_none)
+    u[:, 2] *= np.sign(np.linalg.det(u @ vt))
+    cosine = (float(np.trace(u @ vt)) - 1.0) / 2.0
+    return math.degrees(math.acos(min(1.0, max(-1.0, cosine))))
+
+
 def fit_correction(camera: np.ndarray, imu: np.ndarray) -> np.ndarray:
     """The correction (rotation vector, radians) from the turns of the camera
     and of the IMU, one row for each push, the newest last."""
     usual = math.radians(USUAL_CORRECTION_DEG)
-    noise = math.radians(PUSH_NOISE_DEG) + PUSH_NOISE_PART * np.linalg.norm(
-        camera, axis=1
-    )
+    noise = _noise(camera)
     age = np.arange(len(camera))[::-1]
     known = 0.5 ** (age / HALF_LIFE) / noise**2
     x = np.zeros(3)
@@ -141,6 +191,12 @@ def push_error_deg(
     )
 
 
+def _columns(pushes: list) -> tuple[np.ndarray, np.ndarray]:
+    """The turns of the camera and of the IMU, one row for each push."""
+    both = np.array(pushes)
+    return both[:, 0], both[:, 1]
+
+
 class ImuCameraAngle:
     """Learns the correction of the fixed IMU to camera rotation."""
 
@@ -162,6 +218,8 @@ class ImuCameraAngle:
         self.correction = np.zeros(3)
         # The part of the correction in use, from 0 to 1.
         self.weight = 0.0
+        # The pushes since the start of PiFinder.
+        self._new = 0
         self._last: Optional[tuple] = None
         self._rest: Optional[tuple] = None
         self._load()
@@ -185,11 +243,36 @@ class ImuCameraAngle:
             self.fixed * quaternion.from_rotation_vector(self.weight * self.correction)
         ).normalized()
 
+    def large_error_deg(self) -> Optional[float]:
+        """The error of the fixed rotation when the pushes since the start of
+        PiFinder show that it is too large to correct, else None."""
+        last = self._pushes[-min(self._new, LARGE_PUSHES) :]
+        if self._new < MIN_LARGE or not self._too_large(last):
+            return None
+        return whole_error_deg(*_columns(last))
+
+    @staticmethod
+    def _too_large(pushes: list) -> bool:
+        return (
+            len(pushes) >= MIN_LARGE
+            and least_error_deg(*_columns(pushes)) > MAX_CORRECTION_DEG
+        )
+
+    def _camera_turned(self) -> bool:
+        """True when the last pushes do not fit the pushes before them."""
+        if len(self._pushes) < 2 * TURN_PUSHES:
+            return False
+        last = _columns(self._pushes[-TURN_PUSHES:])
+        before = fit_correction(*_columns(self._pushes[:-TURN_PUSHES]))
+        return _loss(before, *last) - _loss(fit_correction(*last), *last) > TURN_LOSS
+
     def _proven_part(self) -> float:
         """The part of the correction (0 to 1) that the last pushes prove."""
         if len(self._proof) < MIN_PROOF:
             return 0.0
-        if self.correction_deg() > MAX_CORRECTION_DEG:
+        if self.correction_deg() > MAX_CORRECTION_DEG or self._too_large(
+            self._pushes[-LARGE_PUSHES:]
+        ):
             return 0.0
         fixed, corrected = np.array(self._proof).T
         gain = np.clip(fixed - corrected, -PROOF_CLIP_DEG, PROOF_CLIP_DEG)
@@ -237,7 +320,7 @@ class ImuCameraAngle:
         """The turn of the camera and of the IMU, both in the camera frame of
         the fixed rotation. The ground turns with the sky time."""
         sky = quaternion.from_rotation_vector(
-            np.array([0.0, 0.0, -_SIDEREAL_RAD_S * (end[0] - start[0])])
+            np.array([0.0, 0.0, -qt.SIDEREAL_RAD_S * (end[0] - start[0])])
         )
         camera = _turn_vector(start[1].conj() * sky * end[1])
         imu = _turn_vector(self.fixed.conj() * start[2].conj() * end[2] * self.fixed)
@@ -260,10 +343,15 @@ class ImuCameraAngle:
         if self._pushes:
             self._proof = [*self._proof, (fixed, corrected)][-PROOF_PUSHES:]
         self._pushes = [*self._pushes, (camera, imu)][-MAX_PUSHES:]
-        self.correction = fit_correction(
-            np.array([push[0] for push in self._pushes]),
-            np.array([push[1] for push in self._pushes]),
-        )
+        self._new += 1
+        if self._camera_turned():
+            logger.info(
+                "The camera turned: %d old pushes dropped",
+                self.pushes - TURN_PUSHES,
+            )
+            self._pushes = self._pushes[-TURN_PUSHES:]
+            self._proof = []
+        self.correction = fit_correction(*_columns(self._pushes))
         self.weight = min(self.weight + BLEND_STEP, self._proven_part())
         logger.info(
             "Push of %.1f°: error %.2f° fixed, %.2f° corrected. "
@@ -297,9 +385,7 @@ class ImuCameraAngle:
         self._pushes = [(push[0], push[1]) for push in pushes[-MAX_PUSHES:]]
         self._proof = [(float(a), float(b)) for a, b in proof[-PROOF_PUSHES:]]
         if self._pushes:
-            self.correction = fit_correction(
-                pushes[-MAX_PUSHES:, 0], pushes[-MAX_PUSHES:, 1]
-            )
+            self.correction = fit_correction(*_columns(self._pushes))
         # Not more than the pushes in the file prove.
         self.weight = min(max(weight, 0.0), self._proven_part())
 

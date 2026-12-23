@@ -7566,6 +7566,11 @@ msgid "Not used with a point model."
 msgstr "Non utilisé avec un modèle de pointage."
 
 # AI-TRANSLATED (claude): needs human review
+#: PiFinder/integrator.py:500
+msgid "Camera angle {error}° off\nCheck PiFinder Type"
+msgstr "Angle caméra {error}° faux\nVérifiez le type de PiFinder"
+
+# AI-TRANSLATED (claude): needs human review
 #: PiFinder/mount_client/control_indi.py
 msgid "Outside mount limits"
 msgstr "Hors limites"

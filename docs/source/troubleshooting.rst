@@ -289,6 +289,11 @@ without tools, so it's easy to reposition the PiFinder for a different telescope
 setting describing where the screen used to face.  Set it to match under Settings, as
 described in :ref:`Configuration Setup <quick_start:configuration setup>`.
 
+The PiFinder can also find this fault by itself.  After some pushes of the telescope between
+plate solves, it shows **Camera angle 90° off, Check PiFinder Type** (with the angle that it
+measured).  If the type is correct, check if the camera is tilted in its holder.  The PiFinder
+corrects an angle of up to 10° without a message.
+
 .. note::
    You can also configure the clockwise / counter-clockwise Push-To arrows to suit how you
    picture turning your telescope.  If only the left/right (azimuth) direction feels reversed,
