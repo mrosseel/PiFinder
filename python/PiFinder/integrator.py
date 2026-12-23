@@ -58,6 +58,7 @@ from PiFinder.optics import (
     lens_is_stated,
     resolve_camera_profile,
 )
+from PiFinder.pointing_model.gravity_reference import GravityReference
 from PiFinder.pointing_model.imu_camera_angle import ImuCameraAngle
 from PiFinder.pointing_model.imu_dead_reckoning import ImuDeadReckoning
 import PiFinder.pointing_model.quaternion_transforms as qt
@@ -263,6 +264,8 @@ def integrator(
             path=utils.data_dir / IMU_ANGLE_FILE,
         )
         imu_angle_warning = ImuAngleWarning(console_queue)
+        # Finds a solve with a wrong tilt of the IMU.
+        gravity = GravityReference()
 
         # Long-lived estimate. `solve` cells == anchor; `estimate` cells
         # are what consumers read. Empty until the first successful solve.
@@ -378,6 +381,7 @@ def integrator(
                 _update_imu_rotation(
                     idr,
                     imu_angle,
+                    gravity,
                     solve_result,
                     live=not telemetry.replaying and simulator is None,
                 )
@@ -459,23 +463,30 @@ def integrator(
 def _update_imu_rotation(
     idr: ImuDeadReckoning,
     imu_angle: ImuCameraAngle,
+    gravity: GravityReference,
     result: SuccessfulSolve,
     live: bool,
 ) -> None:
     """Learn from a solve and give the dead-reckoner the IMU to camera
-    rotation to use from this solve on.
+    rotation and the tilt correction to use from this solve on.
 
     Call it before :func:`_apply_successful_solve`: that seeds the
     dead-reckoner with the rotation, so a new rotation gives no jump of the
     position. A replay and the sky simulator (``live`` is False) do not come
     from this device: no learning, and the fixed rotation."""
-    if live:
-        imu_angle.observe(
-            result.camera.as_radecroll(),
-            result.imu_anchor,
-            result.last_solve_success,
-        )
-    idr.q_imu2cam = imu_angle.rotation() if live else imu_angle.fixed
+    if not live:
+        gravity.reset()
+        idr.q_imu2cam = imu_angle.fixed
+        idr.tilt = np.zeros(3)
+        return
+    sample = (
+        result.camera.as_radecroll(),
+        result.imu_anchor,
+        result.last_solve_success,
+    )
+    imu_angle.observe(*sample)
+    idr.q_imu2cam = imu_angle.rotation()
+    idr.tilt = gravity.tilt(*sample, idr.q_imu2cam)
 
 
 class ImuAngleWarning:

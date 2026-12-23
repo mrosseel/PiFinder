@@ -4,6 +4,7 @@ import json
 import math
 import queue
 import types
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -334,7 +335,8 @@ def test_a_file_that_cannot_be_written(tmp_path):
 def test_replay_and_simulator_use_the_fixed_rotation():
     angle, device = ImuCameraAngle(FIXED), Device()
     feed(angle, device, 25)
-    reckoner = ImuDeadReckoning("left")
+    reckoner, gravity = ImuDeadReckoning("left"), Mock()
+    gravity.tilt.return_value = np.ones(3)
     pushes = angle.pushes
 
     def update(live):
@@ -344,11 +346,15 @@ def test_replay_and_simulator_use_the_fixed_rotation():
                 imu_anchor=imu,
                 last_solve_success=when,
             )
-            _update_imu_rotation(reckoner, angle, result, live=live)
+            _update_imu_rotation(reckoner, angle, gravity, result, live=live)
 
     update(live=False)
     assert angle.pushes == pushes
     assert reckoner.q_imu2cam == FIXED
+    assert not np.any(reckoner.tilt)
+    gravity.reset.assert_called()
+    gravity.tilt.assert_not_called()
     update(live=True)
+    assert np.all(reckoner.tilt == 1.0)
     assert angle.pushes > pushes
     assert reckoner.q_imu2cam == angle.rotation() != FIXED

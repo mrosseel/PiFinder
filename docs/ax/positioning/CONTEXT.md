@@ -38,6 +38,9 @@ _Avoid_: camera_center (legacy field name), optical axis pointing, image center.
 The rotation that turns an IMU sample into a camera direction. The fixed rotation comes from `screen_direction`. `ImuCameraAngle` learns the correction for this device from plate solves before and after a push of the telescope, and the integrator uses it only when it predicted the last pushes better. The setting is the truth: above 10° there is no correction, only the message **Camera angle … off, Check PiFinder Type** ([ADR 0063](../../adr/0063-learn-the-imu-to-camera-rotation.md)).
 _Avoid_: IMU alignment (alignment is the camera to the eyepiece).
 
+**Tilt correction** (`tilt`):
+The turn that `GravityReference` gives to `ImuDeadReckoning` when the direction "up" of the last solve disagrees with the solves at other places. It grows with the size of the push ([ADR 0063](../../adr/0063-learn-the-imu-to-camera-rotation.md)).
+
 **Aligned axis** (`aligned`):
 The pointing at the calibrated eyepiece centre — i.e. RA/Dec at the **target pixel** (see below). What every downstream consumer ultimately reads.
 _Avoid_: eyepiece pointing (fine in user-facing copy; in dev prose say "aligned"), target_pixel (that name is now reserved for the image-space pixel coordinate, not the RA/Dec — see below).

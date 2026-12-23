@@ -92,7 +92,6 @@ BLEND_STEP = 0.1
 # The gain over this number of the last pushes must not be negative.
 STOP_PUSHES = 4
 
-_SIDEREAL_RAD_S = 2.0 * math.pi / 86164.1
 _BORESIGHT = np.array([0.0, 0.0, 1.0])
 
 
@@ -321,7 +320,7 @@ class ImuCameraAngle:
         """The turn of the camera and of the IMU, both in the camera frame of
         the fixed rotation. The ground turns with the sky time."""
         sky = quaternion.from_rotation_vector(
-            np.array([0.0, 0.0, -_SIDEREAL_RAD_S * (end[0] - start[0])])
+            np.array([0.0, 0.0, -qt.SIDEREAL_RAD_S * (end[0] - start[0])])
         )
         camera = _turn_vector(start[1].conj() * sky * end[1])
         imu = _turn_vector(self.fixed.conj() * start[2].conj() * end[2] * self.fixed)
