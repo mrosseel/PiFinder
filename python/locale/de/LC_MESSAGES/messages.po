@@ -7356,6 +7356,66 @@ msgid "Raw IMU"
 msgstr "IMU-Rohdaten"
 
 # AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/menu_structure.py:1341
+msgid "Save to"
+msgstr "Speichern auf"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/menu_structure.py:1347
+msgid "SD card"
+msgstr "SD-Karte"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/menu_structure.py:1349
+msgid "Server"
+msgstr "Server"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/menu_structure.py:1352
+msgid "Both"
+msgstr "Beide"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/menu_marks.py:90
+msgid "Srv"
+msgstr "Srv"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/menu_marks.py:91
+msgid "Bth"
+msgstr "Bei"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/callbacks.py:633
+msgid "Set address\non web page"
+msgstr "Adresse auf\nWebseite setzen"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/server.py:1407
+msgid "Telemetry server saved"
+msgstr "Telemetrie-Server gespeichert"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/server.py:1408
+msgid "Telemetry server not saved"
+msgstr "Telemetrie-Server nicht gespeichert"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/tools.html:92
+msgid "Telemetry Server"
+msgstr "Telemetrie-Server"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/tools.html:94
+msgid "A computer on your network with rsyslog, for example mycomputer.local:5140. PiFinder sends telemetry to it when Telemetry > Save to is Server or Both. The data is not encrypted."
+msgstr "Ein Computer in deinem Netzwerk mit rsyslog, zum Beispiel mycomputer.local:5140. PiFinder sendet Telemetrie dorthin, wenn Telemetrie > Speichern auf auf Server oder Beide steht. Die Daten sind nicht verschlüsselt."
+
+# AI-TRANSLATED (claude): needs human review
+#: views/tools.html:100
+msgid "Address"
+msgstr "Adresse"
+
+# AI-TRANSLATED (claude): needs human review
 #: PiFinder/mount_client/control_indi.py
 msgid "Outside mount limits"
 msgstr "Außerhalb der Grenzen"

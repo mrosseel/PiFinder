@@ -7506,6 +7506,66 @@ msgid "Raw IMU"
 msgstr "IMU brut"
 
 # AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/menu_structure.py:1341
+msgid "Save to"
+msgstr "Enreg. sur"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/menu_structure.py:1347
+msgid "SD card"
+msgstr "Carte SD"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/menu_structure.py:1349
+msgid "Server"
+msgstr "Serveur"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/menu_structure.py:1352
+msgid "Both"
+msgstr "Les deux"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/menu_marks.py:90
+msgid "Srv"
+msgstr "Srv"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/menu_marks.py:91
+msgid "Bth"
+msgstr "2"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/callbacks.py:633
+msgid "Set address\non web page"
+msgstr "Adresse à mettre\nsur page web"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/server.py:1407
+msgid "Telemetry server saved"
+msgstr "Serveur de télémétrie enregistré"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/server.py:1408
+msgid "Telemetry server not saved"
+msgstr "Serveur de télémétrie non enregistré"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/tools.html:92
+msgid "Telemetry Server"
+msgstr "Serveur de télémétrie"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/tools.html:94
+msgid "A computer on your network with rsyslog, for example mycomputer.local:5140. PiFinder sends telemetry to it when Telemetry > Save to is Server or Both. The data is not encrypted."
+msgstr "Un ordinateur de votre réseau avec rsyslog, par exemple mycomputer.local:5140. PiFinder lui envoie la télémétrie quand Télémétrie > Enreg. sur est Serveur ou Les deux. Les données ne sont pas chiffrées."
+
+# AI-TRANSLATED (claude): needs human review
+#: views/tools.html:100
+msgid "Address"
+msgstr "Adresse"
+
+# AI-TRANSLATED (claude): needs human review
 #: PiFinder/mount_client/control_indi.py
 msgid "Outside mount limits"
 msgstr "Hors limites"

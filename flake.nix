@@ -67,6 +67,7 @@
       ./nixos/networking.nix
       ./nixos/services.nix
       ./nixos/indi.nix
+      ./nixos/telemetry.nix
       ./nixos/python-env.nix
       ./nixos/migration.nix
       ./nixos/packs.nix
@@ -575,6 +576,9 @@
       pkgs = nixpkgs.legacyPackages.x86_64-linux;
     };
 
+    # VM test of the telemetry upload.
+    checks.x86_64-linux.telemetry-log =
+      nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/telemetry-log/test.nix;
     # VM test of the indiserver service and its driver FIFO.
     checks.x86_64-linux.indiserver =
       nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/indiserver/test.nix;
