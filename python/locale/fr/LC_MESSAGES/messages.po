@@ -7501,6 +7501,11 @@ msgid "Not used with a point model."
 msgstr "Non utilisé avec un modèle de pointage."
 
 # AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/menu_structure.py:1325
+msgid "Raw IMU"
+msgstr "IMU brut"
+
+# AI-TRANSLATED (claude): needs human review
 #: PiFinder/mount_client/control_indi.py
 msgid "Outside mount limits"
 msgstr "Hors limites"

@@ -7459,6 +7459,11 @@ msgid "Not used with a point model."
 msgstr "使用指向模型时不起作用。"
 
 # AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/menu_structure.py:1325
+msgid "Raw IMU"
+msgstr "IMU 原始数据"
+
+# AI-TRANSLATED (claude): needs human review
 #: PiFinder/mount_client/control_indi.py
 msgid "Outside mount limits"
 msgstr "超出支架限制"
