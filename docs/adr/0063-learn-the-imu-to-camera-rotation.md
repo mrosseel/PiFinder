@@ -13,7 +13,9 @@ Between two plate solves, the IMU gives the position. This needs the rotation fr
 - **The proof.** The correction predicts each push before it learns from it. The gain is the error with the fixed rotation minus the error with the correction, over the last 30 pushes (at least 5).
 - **The blend.** PiFinder starts with the fixed rotation and adds a part of the correction, from 0 to 1. The part follows the proof: it starts when the mean gain is 1.5 times its uncertainty, and is complete at 3 times. It grows by 0.1 for each push at most.
 - **The stop.** The part goes to 0 at once when the last four pushes together show no gain, or when the large errors (80th percentile) grew.
-- **Limits.** A correction above 10° is not in use. A push where the IMU and the camera turned by a different size does not count.
+- **The setting is the truth.** The fixed rotation comes from **PiFinder Type**. PiFinder corrects up to 10° from it. A larger error means a wrong type or a camera that was tilted: PiFinder keeps the fixed rotation and shows **Camera angle 25° off, Check PiFinder Type**, once for each start, after 5 pushes. This check does not use the fit, because the fit can stop at a small wrong correction when the error is large. The angle between the turn of the camera and the turn of the IMU is never larger than the error, so its median over the last 10 pushes gives a safe lower limit.
+- **A camera that turned.** When the last 6 pushes fit their own correction clearly better than the correction of the older pushes, PiFinder drops the older ones and goes back to the fixed rotation. The new correction must prove itself again.
+- **A push with a wrong size.** A push where the IMU and the camera turned by a different size does not count.
 - The state is in `imu_camera_angle.json` in the data directory. A replay and the sky simulator use the fixed rotation and teach nothing.
 
 ## Result
@@ -38,9 +40,12 @@ A simulation of 300 devices for each case, with the push errors of the recording
 | 4° off | 0.4 % | 18 % smaller |
 | The camera turns by about 4° | 2.7 % | 10 % smaller |
 
+A second simulation checked the large errors and the restart. The message came in 0 % of the devices with an error of 8° or less, in 54 % at 15°, in 99 % at 25° and in all from 45°. It came in 0.3 % of the devices with an IMU that is twice as bad. When the camera turned by 8°, the mean error was 5 % smaller with the restart than without it. For a turn of 4° it was 2 % smaller.
+
 ## Considered options
 
 - **The code of https://github.com/brickbots/PiFinder/pull/484** (Tak Kaneko) solves the same equation, and found the same rotation on these recordings. It takes solves during a move too, and starts from zero for each fit, so many of its results were far off.
 - **A calibration by the user.** It asks for work, and the camera can turn later.
 - **One constant for each device model.** The two devices have different errors.
+- **RANSAC or a cut of the outliers (MAD).** On the recordings, neither the typical nor the worst errors were clearly smaller than with this fit. With pushes around one axis only, they were worse than the fixed rotation, because they have no start value.
 - **On or off, without a blend.** It helps later, and is worse in more nights on a device that is 4° off (1.1 % against 0.4 %).

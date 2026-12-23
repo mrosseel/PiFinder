@@ -2,6 +2,7 @@
 
 import json
 import math
+import queue
 import types
 
 import numpy as np
@@ -9,12 +10,15 @@ import pytest
 import quaternion
 
 import PiFinder.pointing_model.quaternion_transforms as qt
-from PiFinder.integrator import _update_imu_rotation
+from PiFinder.integrator import ImuAngleWarning, _update_imu_rotation
 from PiFinder.pointing_model.imu_camera_angle import (
     BLEND_STEP,
     MAX_PUSHES,
+    MIN_LARGE,
     MIN_PROOF,
+    TURN_PUSHES,
     ImuCameraAngle,
+    whole_error_deg,
 )
 from PiFinder.pointing_model.imu_dead_reckoning import ImuDeadReckoning
 from PiFinder.types.coordinates import RaDecRoll
@@ -164,6 +168,82 @@ def test_a_too_large_correction_is_not_in_use():
     feed(angle, device, 40)
     assert angle.correction_deg() > 10.0
     assert angle.rotation() == FIXED
+
+
+@pytest.mark.parametrize("axis", [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0]])
+@pytest.mark.parametrize("error", [25.0, 90.0, 120.0, 180.0])
+def test_a_wrong_type_is_found_and_not_corrected(axis, error):
+    """The fit can stop at a small correction, which must not be in use."""
+    axis = np.array(axis) / np.linalg.norm(axis)
+    angle, device = ImuCameraAngle(FIXED), Device(error=np.radians(error) * axis)
+    for _push in range(30):
+        feed(angle, device, 1, noise_deg=0.3)
+        assert angle.pushes < MIN_LARGE or not angle.in_use()
+    assert angle.large_error_deg() == pytest.approx(error, abs=3.0)
+
+
+def test_pushes_around_one_axis_give_the_smallest_error():
+    camera = np.outer([0.3, -0.5, 0.8, 0.4, -0.6], [0.0, 1.0, 0.0])
+    camera += np.random.default_rng(1).normal(0, 0.005, camera.shape)
+    turn = quaternion.from_rotation_vector(np.radians([25.0, 0.0, 0.0]))
+    imu = camera @ quaternion.as_rotation_matrix(turn).T
+    imu += np.random.default_rng(2).normal(0, 0.005, camera.shape)
+    assert whole_error_deg(camera, imu) == pytest.approx(25.0, abs=2.0)
+
+
+@pytest.mark.parametrize("error", [0.0, 4.0, 8.0])
+def test_a_small_error_gives_no_message(error):
+    for seed in range(10):
+        angle = ImuCameraAngle(FIXED)
+        device = Device(error=np.radians([0.0, error, 0.0]), seed=seed)
+        for _push in range(20):
+            feed(angle, device, 1, noise_deg=0.5)
+            assert angle.large_error_deg() is None
+
+
+def test_one_message_for_each_start(tmp_path):
+    path = tmp_path / "angle.json"
+    device = Device(error=np.radians([0.0, 90.0, 0.0]))
+    for _start in range(2):
+        angle = ImuCameraAngle(FIXED, path=path)
+        messages: queue.Queue = queue.Queue()
+        warning = ImuAngleWarning(messages)
+        # The pushes of an earlier start do not count.
+        feed(angle, device, MIN_LARGE - 1)
+        warning.check(angle)
+        assert messages.empty()
+        for _push in range(5):
+            feed(angle, device, 1)
+            warning.check(angle)
+        kind, text = messages.get_nowait()
+        assert kind == "SETUP"
+        assert "90°" in text and "PiFinder Type" in text
+        assert messages.empty()
+
+
+def test_a_camera_that_turned_drops_the_old_pushes():
+    angle, device = ImuCameraAngle(FIXED), Device()
+    feed(angle, device, 40, noise_deg=0.3)
+    assert angle.in_use()
+    device.real = FIXED * quaternion.from_rotation_vector(np.radians([0, 4.0, 0]))
+    before = angle.pushes
+    for _push in range(2 * TURN_PUSHES):
+        feed(angle, device, 1, noise_deg=0.3)
+        if angle.pushes < before:
+            break
+    assert angle.pushes == TURN_PUSHES
+    # The new correction must prove itself first.
+    assert angle.rotation() == FIXED
+    feed(angle, device, 20, noise_deg=0.3)
+    assert angle.in_use()
+    assert off_deg(angle, device) < 1.0
+
+
+def test_a_camera_that_did_not_turn_keeps_its_pushes():
+    for seed in range(10):
+        angle, device = ImuCameraAngle(FIXED), Device(seed=seed)
+        learned = feed(angle, device, 50, noise_deg=0.5)
+        assert angle.pushes == learned
 
 
 def test_a_push_with_a_wrong_size_does_not_count():

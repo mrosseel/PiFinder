@@ -7459,6 +7459,11 @@ msgid "Not used with a point model."
 msgstr "使用指向模型时不起作用。"
 
 # AI-TRANSLATED (claude): needs human review
+#: PiFinder/integrator.py:500
+msgid "Camera angle {error}° off\nCheck PiFinder Type"
+msgstr "相机角度偏差 {error}°\n请检查 PiFinder 类型"
+
+# AI-TRANSLATED (claude): needs human review
 #: PiFinder/mount_client/control_indi.py
 msgid "Outside mount limits"
 msgstr "超出支架限制"

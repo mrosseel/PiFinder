@@ -262,6 +262,7 @@ def integrator(
             key=str(screen_direction),
             path=utils.data_dir / IMU_ANGLE_FILE,
         )
+        imu_angle_warning = ImuAngleWarning(console_queue)
 
         # Long-lived estimate. `solve` cells == anchor; `estimate` cells
         # are what consumers read. Empty until the first successful solve.
@@ -380,6 +381,7 @@ def integrator(
                     solve_result,
                     live=not telemetry.replaying and simulator is None,
                 )
+                imu_angle_warning.check(imu_angle)
                 estimate = _apply_successful_solve(estimate, solve_result, idr)
                 pointing_updated = True
             elif isinstance(solve_result, FailedSolve):
@@ -474,6 +476,32 @@ def _update_imu_rotation(
             result.last_solve_success,
         )
     idr.q_imu2cam = imu_angle.rotation() if live else imu_angle.fixed
+
+
+class ImuAngleWarning:
+    """Shows one message for each start of PiFinder when the IMU to camera
+    angle is too far from the angle of the PiFinder Type setting."""
+
+    def __init__(self, console_queue) -> None:
+        self.console_queue = console_queue
+        self.shown = False
+
+    def check(self, imu_angle: ImuCameraAngle) -> None:
+        if self.shown:
+            return
+        error = imu_angle.large_error_deg()
+        if error is None:
+            return
+        self.shown = True
+        logger.warning("The IMU to camera angle is %.0f° off", error)
+        self.console_queue.put(
+            [
+                "SETUP",
+                _("Camera angle {error}° off\nCheck PiFinder Type").format(
+                    error=round(error)
+                ),
+            ]
+        )
 
 
 def _apply_successful_solve(
