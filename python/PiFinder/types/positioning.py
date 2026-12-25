@@ -249,6 +249,9 @@ class SolveDiagnostics:
 
     ``Matches`` defaults to 0 (not ``None``) because auto-exposure reads
     it on every solve, including failures, and expects an int.
+
+    ``Centroids`` is the number of stars that the solver found in the image
+    of a failed solve, or None when it is not known.
     """
 
     Matches: int = 0
@@ -257,6 +260,7 @@ class SolveDiagnostics:
     FOV: Optional[float] = None
     T_solve: Optional[float] = None
     T_extract: Optional[float] = None
+    Centroids: Optional[int] = None
 
 
 @dataclass

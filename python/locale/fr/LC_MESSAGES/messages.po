@@ -638,6 +638,40 @@ msgid "No Solve Yet"
 msgstr "Pas d'astrometrie"
 
 # AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/align.py
+msgid "No stars"
+msgstr "Pas d'étoiles"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/align.py
+msgid "Check lens cap, clouds and focus"
+msgstr "Vérifiez cache, nuages et mise au point"
+
+# AI-TRANSLATED (claude): needs human review
+#. TRANSLATORS: {n} is the number of stars in the camera image. Keep it short (one line, 128 px).
+#: PiFinder/ui/align.py
+#, python-brace-format
+msgid "Few stars: {n}"
+msgstr "Peu d'étoiles: {n}"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/align.py
+msgid "Check focus and clouds"
+msgstr "Vérifiez mise au point et nuages"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/align.py
+msgid "No star match"
+msgstr "Non reconnu"
+
+# AI-TRANSLATED (claude): needs human review
+#. TRANSLATORS: {n} is the number of stars in the camera image.
+#: PiFinder/ui/align.py
+#, python-brace-format
+msgid "{n} stars. Check focus, keep still"
+msgstr "{n} étoiles. Vérifiez mise au point, ne bougez pas"
+
+# AI-TRANSLATED (claude): needs human review
 #: PiFinder/ui/align.py:420 PiFinder/ui/object_details.py:801
 msgid "Aligning..."
 msgstr "Alignement..."

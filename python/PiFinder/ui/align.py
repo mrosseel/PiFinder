@@ -9,7 +9,7 @@ This module contains all the UI Module classes
 import queue
 import time
 import numpy as np
-from PIL import ImageChops
+from PIL import ImageChops, ImageOps
 
 from PiFinder.i18n import N_
 from PiFinder.ui.marking_menus import MarkingMenuOption, MarkingMenu
@@ -17,12 +17,35 @@ from PiFinder import plot
 from PiFinder.optics import OpticalTrainResolver
 from PiFinder.types.positioning import AlignCancel, AlignOnRaDec, AlignedResult
 from PiFinder.ui.base import UIModule
+from PiFinder.ui.camera_render import resize_for_display
 from PiFinder.ui.chart import get_chart_rotation_angle
+from PiFinder.ui.ui_utils import wrap_to_width
 
 # Native camera/solver frame size. target_pixel is stored in this (square)
 # pixel space (see SharedStateObj.target_pixel, documented as 512x512); the
 # preview/align screens scale it down to the display resolution.
 CAMERA_NATIVE_RES = 512
+# The plate solver matches patterns of four stars.
+MIN_SOLVE_STARS = 4
+# Pixels around the text of the box with the reason for no solve.
+NO_SOLVE_MARGIN = 3
+
+
+def no_solve_reason(solution) -> tuple[str, str]:
+    """The reason for no plate solve and what to check, from the last solve
+    attempt. ``solution`` is None before the first attempt."""
+    stars = None if solution is None else solution.diagnostics.Centroids
+    if stars is None:
+        return _("No Solve Yet"), ""
+    if stars == 0:
+        return _("No stars"), _("Check lens cap, clouds and focus")
+    if stars < MIN_SOLVE_STARS:
+        # TRANSLATORS: {n} is the number of stars in the camera image. Keep
+        # it short (one line, 128 px).
+        return _("Few stars: {n}").format(n=stars), _("Check focus and clouds")
+    # TRANSLATORS: {n} is the number of stars in the camera image.
+    hint = _("{n} stars. Check focus, keep still").format(n=stars)
+    return _("No star match"), hint
 
 
 def align_on_radec(ra, dec, command_queues, config_object, shared_state) -> bool:
@@ -77,6 +100,10 @@ class UIAlign(UIModule):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.last_update = time.time()
+        # The camera image of plot_no_solve in the display size, and the end
+        # time of its exposure.
+        self._camera_frame = None
+        self._camera_frame_time = None
         self.starfield = plot.Starfield(self.colors, self.display_class.resolution)
         # The shaded frustum marks what the camera can actually see, so it has
         # to follow the fitted optical train rather than a constant. Resolved
@@ -290,29 +317,43 @@ class UIAlign(UIModule):
         return self.screen_update(title_bar=not self.align_mode)
 
     def plot_no_solve(self):
-        """Plot message: Can't plot No solve yet"""
+        """Show the reason for no plate solve in a box above the camera
+        image."""
         # No star field on screen: no star to choose, so no align mode.
         self.visible_stars = None
         self.align_mode = False
+        image_time = (self.snapshot.last_image_metadata() or {}).get("exposure_end")
+        if self._camera_frame is None or image_time != self._camera_frame_time:
+            resolution = (self.display_class.resX, self.display_class.resY)
+            frame = resize_for_display(self.camera_image.copy(), resolution)
+            frame = ImageOps.autocontrast(frame.convert("L")).convert("RGB")
+            self._camera_frame = ImageChops.multiply(frame, self.colors.red_image)
+            self._camera_frame_time = image_time
+        self.screen.paste(self._camera_frame)
+
+        headline, hint = no_solve_reason(self.snapshot.solution())
+        width = self.display_class.resX - 2 * NO_SOLVE_MARGIN
+        font = self.fonts.large
+        if font.font.getlength(headline) > width:
+            font = self.fonts.bold
+        lines = [(headline, font, 255)]
+        for line in wrap_to_width(hint, self.fonts.base.font.getlength, width):
+            lines.append((line, self.fonts.base, 192))
+
+        y = self.display_class.titlebar_height
+        bottom = y + 2 * NO_SOLVE_MARGIN + sum(f.height for _text, f, _b in lines)
         self.draw.rectangle(
-            [0, 0, self.display_class.resX, self.display_class.resY],
-            fill=self.colors.get(0),
+            [0, y, self.display_class.resX, bottom], fill=self.colors.get(0)
         )
-        self.draw.text(
-            (16, self.display_class.titlebar_height + 10),
-            _("Can't plot"),
-            font=self.fonts.large.font,
-            fill=self.colors.get(255),
-        )
-        self.draw.text(
-            (
-                26,
-                self.display_class.titlebar_height + 10 + self.fonts.large.height + 4,
-            ),
-            _("No Solve Yet"),
-            font=self.fonts.base.font,
-            fill=self.colors.get(255),
-        )
+        y += NO_SOLVE_MARGIN
+        for text, line_font, brightness in lines:
+            self.draw.text(
+                (NO_SOLVE_MARGIN, y),
+                text,
+                font=line_font.font,
+                fill=self.colors.get(brightness),
+            )
+            y += line_font.height
 
     def change_fov(self, direction):
         self.fov_index += direction

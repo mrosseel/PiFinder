@@ -616,6 +616,40 @@ msgstr "No se puede trazar"
 msgid "No Solve Yet"
 msgstr "Aún Sin Resolver"
 
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/align.py
+msgid "No stars"
+msgstr "Sin estrellas"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/align.py
+msgid "Check lens cap, clouds and focus"
+msgstr "Revise tapa, nubes y enfoque"
+
+# AI-TRANSLATED (claude): needs human review
+#. TRANSLATORS: {n} is the number of stars in the camera image. Keep it short (one line, 128 px).
+#: PiFinder/ui/align.py
+#, python-brace-format
+msgid "Few stars: {n}"
+msgstr "Estrellas: {n}"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/align.py
+msgid "Check focus and clouds"
+msgstr "Revise enfoque y nubes"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/align.py
+msgid "No star match"
+msgstr "Sin patrón"
+
+# AI-TRANSLATED (claude): needs human review
+#. TRANSLATORS: {n} is the number of stars in the camera image.
+#: PiFinder/ui/align.py
+#, python-brace-format
+msgid "{n} stars. Check focus, keep still"
+msgstr "{n} estrellas. Revise enfoque, no mueva"
+
 #: PiFinder/ui/align.py:420 PiFinder/ui/object_details.py:801
 msgid "Aligning..."
 msgstr "Alineando..."
