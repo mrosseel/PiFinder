@@ -262,10 +262,10 @@ in {
   boot.tmp.useTmpfs = true;
   boot.tmp.tmpfsSize = "200M";
 
-  services.journald.extraConfig = ''
-    Storage=volatile
-    RuntimeMaxUse=50M
-  '';
+  services.journald.settings.Journal = {
+    Storage = "volatile";
+    RuntimeMaxUse = "50M";
+  };
 
   zramSwap = {
     enable = true;
