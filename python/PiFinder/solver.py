@@ -14,6 +14,7 @@ import numpy as np
 import time
 import logging
 from time import perf_counter as precision_timestamp
+from typing import Optional
 import os
 import platform
 import shutil
@@ -878,16 +879,20 @@ def _build_failed_solve(
     last_solve_attempt: float,
     last_solve_success,
     t_extract_ms: float,
+    centroid_count: Optional[int] = None,
 ) -> FailedSolve:
     """Build a :class:`FailedSolve` message for an attempt that produced
-    no pointing. The integrator's long-lived estimate preserves the
-    previous ``solve`` cells so IMU dead-reckoning continues."""
+    no pointing. ``centroid_count`` is the number of stars in the image, None
+    when the attempt did not get that far. The integrator's long-lived
+    estimate preserves the previous ``solve`` cells so IMU dead-reckoning
+    continues."""
     return FailedSolve(
         last_solve_attempt=last_solve_attempt,
         last_solve_success=last_solve_success,
         diagnostics=SolveDiagnostics(
             Matches=0,
             T_extract=t_extract_ms,
+            Centroids=centroid_count,
         ),
     )
 
@@ -1281,6 +1286,7 @@ def solver(
                                 last_solve_attempt=last_solve_attempt,
                                 last_solve_success=last_solve_success,
                                 t_extract_ms=t_extract,
+                                centroid_count=len(centroids),
                             )
                         )
                 except Exception as e:

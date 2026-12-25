@@ -72,7 +72,7 @@ until the first successful solve). The other fields:
 | `last_solve_attempt` | The `exposure_end` of the most recently processed image. Used to skip frames the solver has already seen. |
 | `last_solve_success` | The `exposure_end` of the most recent **successful** plate-solve. |
 | `constellation` | Three-letter constellation containing `pointing.aligned.estimate`, filled by the integrator. |
-| `diagnostics` | A `SolveDiagnostics` record: `Matches`, `RMSE`, `Prob`, `FOV`, `T_solve`, `T_extract`. Used by auto-exposure even when the solve fails. |
+| `diagnostics` | A `SolveDiagnostics` record: `Matches`, `RMSE`, `Prob`, `FOV`, `T_solve`, `T_extract`, and `Centroids` (the number of stars in the image of a failed solve; the Align screen shows it). Used by auto-exposure even when the solve fails. |
 | `alignment` | An `AlignmentResult` (`x_target` / `y_target`): the pixel an active alignment request landed on. Cleared once consumed. |
 | `matched_centroids`, `matched_stars` | Raw tetra3 matched-star outputs, carried so the SQM calibration UI can replay SQM calculations on cached frames. `None` on failures. |
 

@@ -405,9 +405,19 @@ put objects so that they land in the center of your eyepiece.
          away from its center, which is normal. Center a bright star in your eyepiece,
          then select the same star on the Align screen.
 
-Alignment needs a plate solve, so do it after you :ref:`focus <user_guide:focus>`.  If the
-Align screen shows "Can't plot" and "No Solve Yet", the PiFinder has no solve.  Check the
-focus first.  To align in daylight, see :ref:`user_guide:daytime alignment`.
+Alignment needs a plate solve, so do it after you :ref:`focus <user_guide:focus>`.  To align
+in daylight, see :ref:`user_guide:daytime alignment`.
+
+Before the first plate solve, the Align screen shows the camera image, with the reason above
+it:
+
+- **No stars**: check the lens cap, the clouds and the focus.
+- **Few stars** and a number: a plate solve needs at least four stars.  Check the focus and
+  the clouds.
+- **No star match**: the camera sees points of light, but they match no star pattern.
+  Check the focus, and keep the telescope still.  Street lights and branches in the image
+  can also cause this.
+- **No Solve Yet**: the PiFinder did not try a plate solve yet.
 
 1. Center a star in the eyepiece of your telescope.  Use a star you recognize, for example a
    bright one or one in a constellation you know.  Any naked-eye star works.  You cannot
