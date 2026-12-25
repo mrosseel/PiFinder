@@ -66,6 +66,7 @@
       ./nixos/hardware.nix
       ./nixos/networking.nix
       ./nixos/services.nix
+      ./nixos/time.nix
       ./nixos/telemetry.nix
       ./nixos/python-env.nix
       ./nixos/migration.nix
@@ -586,6 +587,9 @@
     checks.x86_64-linux.telemetry-log =
       nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/telemetry-log/test.nix;
 
+    # VM test of the GPS time path (gpsd -> chrony -> system clock).
+    checks.x86_64-linux.chrony-gps =
+      nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/chrony-gps/test.nix;
     # VM test of the space guard that frees a full SD card at boot.
     checks.x86_64-linux.space-guard =
       nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/space-guard/test.nix;
