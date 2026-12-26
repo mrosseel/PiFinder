@@ -181,6 +181,7 @@ def test_a_slow_value_is_read_once_per_opening():
     menu = UITextMenu.__new__(UITextMenu)
     menu.item_definition = {"items": [item]}
     menu.config_object = _Config()
+    menu._menu_type = "single"
     menu._live_values = None
     assert menu._mark(item) == Mark(Kind.VALUE, "B")
     assert menu._mark(item) == Mark(Kind.VALUE, "B")
