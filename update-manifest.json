@@ -19,17 +19,17 @@
       },
       {
         "available": true,
-        "built_at": "2026-12-26T04:34:08+00:00",
+        "built_at": "2026-12-26T04:49:35+00:00",
         "kind": "pr",
-        "label": "PR#311-a711bee",
-        "notes": "This PR moves PiFinder from NixOS 26.05 to NixOS 26.11. NixOS 26.05 gets no security updates after 2026-12-31.\n\nThis PR stays a draft until the build and a simulated boot pass.\n\n**What changes**\n- The first part of the boot (stage 1) uses systemd, because 26.11 has no scripted stage 1. `boot.panic_on_fail` stays, so a system that cannot mount its root restarts and U-Boot goes back to the old version.\n- The netboot configuration gets its network from systemd-networkd in stage 1.\n- The kernel goes from 6.18.60 to 6.18.65, because 6.18.60 does not build on 26.11.\n- libcamera stays at 0.7.2 with the optical black patch. Python stays at 3.13.\n- INDI goes from 2.2.0 to 2.2.5. systemd goes from 260 to 262. btrfs-progs goes from 6.19 to 7.3.\n\n**Test repairs**\n- The simulated sky follows the true position of the INDI 2.2.5 telescope simulator. This simulator starts at the pole.\n- The INDI tests load libfaketime from the correct output.\n- The `packs` VM test uses `nix-serve-ng`. The `indiserver` VM test sets its own gpsd start command.\n- The `migration-wifi-sources` test tool handles a range in more than one extent.\n\n**Tests that pass**\n- Lint, types, unit, integration, fuzz and INDI simulator tests.\n- The VM tests space-guard, diagnostics, card-health, camera-switch, telemetry-log, migration-init, migration-wifi, migration-wifi-sources, app-smoke, packs and indiserver.\n\n**Not tested yet**\n- A boot of the full system, simulated or on a real Pi 4 or CM4.\n- The update from a 26.05 system.\n- The netboot configuration.\n- The `migration-wifi-random` VM test.\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)",
+        "label": "PR#311-22ce5d2",
+        "notes": "This PR moves PiFinder from NixOS 26.05 to NixOS 26.11. NixOS 26.05 gets no security updates after 2026-12-31.\n\nThis PR stays a draft until the build passes and a real PiFinder starts with it.\n\n**What changes**\n- The first part of the boot (stage 1) uses systemd, because 26.11 has no scripted stage 1. `boot.panic_on_fail` stays, so a system that cannot mount its root restarts and U-Boot goes back to the old version.\n- The netboot configuration gets its network from systemd-networkd in stage 1.\n- The kernel goes from 6.18.60 to 6.18.65, because 6.18.60 does not build on 26.11.\n- libcamera stays at 0.7.2 with the optical black patch. Python stays at 3.13.\n- INDI goes from 2.2.0 to 2.2.5. systemd goes from 260 to 262. btrfs-progs goes from 6.19 to 7.3.\n- The service that gives the GPS port to gpsd accepts exit code 1 of `gpsdctl`. With gpsd 3.28 this code also means that gpsd already has the port.\n\n**Test repairs**\n- The simulated sky follows the true position of the INDI 2.2.5 telescope simulator. This simulator starts at the pole.\n- The held arrow test stops the tracking of the simulator first. In alt-az tracking, the INDI 2.2.5 simulator pulls the mount back to its target during a held move.\n- The INDI tests load libfaketime from the correct output.\n- The `packs` VM test uses `nix-serve-ng`. The `indiserver` VM test sets its own gpsd start command.\n- The `migration-wifi-sources` test tool handles a range in more than one extent.\n\n**Tests that pass**\n- Lint, types, unit, integration, fuzz and INDI simulator tests.\n- The VM tests space-guard, diagnostics, card-health, camera-switch, telemetry-log, migration-init, migration-wifi, migration-wifi-sources, app-smoke, packs and indiserver.\n- A simulated boot of the SD card image: the root partition grows to the size of the card and the PiFinder service starts. The app then stops, because the simulator has no SPI display.\n- A simulated boot with an empty root partition: the system restarts after about 90 seconds.\n\n**Not tested yet**\n- A boot on a real Pi 4 or CM4.\n- The return to the old version after a failed boot.\n- The update from a 26.05 system.\n- The netboot configuration.\n- The `migration-wifi-random` VM test.\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)",
         "number": 311,
         "source_ref": "chore/nixos-26.11",
         "source_repo": "mrosseel/PiFinder",
-        "source_sha": "a711beece0ea37bec7223c89278eec44987ae75a",
-        "store_path": "/nix/store/bki7irgzsdfikd1c0q7h1yp5nb2n0cim-nixos-system-pifinder-26.11.20261223.a70507a",
+        "source_sha": "22ce5d2561a4b4b8fc5dab9fd779aeb282331c4c",
+        "store_path": "/nix/store/yydgp901ya3j5z9m8src5i110djl8pma-nixos-system-pifinder-26.11.20261223.a70507a",
         "title": "NixOS 26.11",
-        "version": "PR#311-a711bee"
+        "version": "PR#311-22ce5d2"
       },
       {
         "available": true,
@@ -369,6 +369,6 @@
       }
     ]
   },
-  "generated_at": "2026-12-26T04:34:09+00:00",
+  "generated_at": "2026-12-26T04:49:36+00:00",
   "schema": 1
 }
