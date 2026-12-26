@@ -1023,6 +1023,11 @@ def test_a_held_arrow_moves_an_altaz_mount_in_the_sky_direction(
         assert mount.client.set_switch(mount.device, "TELESCOPE_MOUNT_TYPE", "ALTAZ")
         assert _wait(mount.is_altaz, 5)
         _goto_hour_angle(mount, 10.0, 20.0)
+        # In alt-az tracking, the simulator of INDI 2.2.5 pulls the axes back to
+        # the tracked target during a held move. The move then stops after 0.7°.
+        assert mount.client.set_switch(
+            mount.device, "TELESCOPE_TRACK_STATE", "TRACK_OFF"
+        )
         mount.motion_signs.az.sign = az_sign
         mount._last_motion = 0.0
         start = mount.current_ra
