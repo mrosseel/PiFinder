@@ -18,6 +18,7 @@ from PiFinder.app.handlers.sky_sim_tour import SkySimTour
 from PiFinder.app.handlers.ui_commands import UiCommands
 from PiFinder.app.power import must_stay_awake
 from PiFinder.app.queues import Queues
+from PiFinder.ui import sat_groups
 from PiFinder.ui.base import UIModule
 
 
@@ -131,6 +132,10 @@ class App:
 
         # ui queue
         self.ui_commands.tick()
+
+        # A satellite download result waits for the end of the message on the
+        # screen, then shows on any screen.
+        sat_groups.show_next_message(self.menu_manager)
 
         # Low-battery warnings (ADR 0021)
         self.battery_watch.tick()

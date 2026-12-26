@@ -1,7 +1,7 @@
 from typing import Any
 from PiFinder.mount_client.settings import MODEL_MOUNT, MODEL_OFF, MODEL_PIFINDER
 from PiFinder.obj_types import OBJ_TYPES
-from PiFinder.catalog_names import catalog_menu_items
+from PiFinder.catalog_names import SATELLITES, catalog_menu_items
 from PiFinder.ui.timeentry import UITimeEntry
 from PiFinder.ui.text_menu import UITextMenu
 from PiFinder.ui.object_list import UIObjectList
@@ -27,8 +27,10 @@ from PiFinder.ui.radec_entry import UIRADecEntry
 from PiFinder.ui.telemetry_list import UITelemetryList
 from PiFinder.ui.lm_entry import UILMEntry
 import PiFinder.ui.callbacks as callbacks
+import PiFinder.ui.sat_groups as sat_groups
 from PiFinder.mount_client import track_rates
 from PiFinder.mount_client import indi_drivers
+from PiFinder.mount_client import settings as mount_settings
 from PiFinder.mount_client.settings import AUTO_PORT, MIN_ALT_CHOICES, MIN_ALT_OFF
 
 
@@ -56,6 +58,34 @@ _OBJ_CHART_SHAPE_ITEMS = [
     {"name": _("Dots"), "value": "dots"},
     {"name": _("Cross"), "value": "cross"},
 ]
+
+# Objects > By Catalog > Satellites > Sat groups.
+_SAT_GROUPS_ITEM = {
+    "name": _("Sat groups"),
+    "class": UITextMenu,
+    "select": "multi",
+    "label": "sat_groups",
+    "values_callback": sat_groups.selected_groups,
+    "toggle_callback": sat_groups.toggle_group,
+    "update_callback": sat_groups.show_next_message,
+    "items": [
+        {
+            "name": _("Update now"),
+            "callback": sat_groups.update_now,
+            "acts_at_once": True,
+        }
+    ]
+    + sat_groups.menu_items(),
+}
+
+
+def _with_sat_groups(items: list[dict]) -> list[dict]:
+    """Add Sat groups to the Satellites submenu of Objects > By Catalog."""
+    for item in items:
+        if item["name"] == SATELLITES:
+            item["items"].append(_SAT_GROUPS_ITEM)
+    return items
+
 
 # Experimental > Mount Control. The mount list comes from the installed INDI
 # driver files, grouped by manufacturer.
@@ -185,6 +215,21 @@ _mount_control_menu = {
                 {"name": _("Sidereal"), "value": "sidereal"},
                 {"name": _("Lunar"), "value": "lunar"},
                 {"name": _("Solar"), "value": "solar"},
+            ],
+        },
+        {
+            # The longest wait of a satellite follow at its meet point.
+            "name": _("Max wait"),
+            "class": UITextMenu,
+            "select": "single",
+            "config_option": mount_settings.MAX_WAIT_OPTION,
+            "post_callback": callbacks.mount_settings_changed,
+            "items": [
+                {
+                    "name": f"{minutes // 60} h" if minutes >= 60 else f"{minutes} min",
+                    "value": minutes,
+                }
+                for minutes in mount_settings.MAX_WAIT_CHOICES_MIN
             ],
         },
         {
@@ -342,9 +387,11 @@ pifinder_menu = {
                     "select": "single",
                     # Items come from the catalog name table, the same source
                     # as Set Filters > Catalogs.
-                    "items": catalog_menu_items(
-                        {"class": UIObjectList, "objects": "catalog"},
-                        {"class": UITextMenu, "select": "single"},
+                    "items": _with_sat_groups(
+                        catalog_menu_items(
+                            {"class": UIObjectList, "objects": "catalog"},
+                            {"class": UITextMenu, "select": "single"},
+                        )
                     ),
                 },
                 {

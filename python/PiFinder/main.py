@@ -33,6 +33,7 @@ from PiFinder import lazy_import
 from PiFinder.multiproclogging import MultiprocLogging
 from PiFinder.catalogs import CatalogBuilder, CatalogFilter, Catalogs
 from PiFinder.object_images.gaia_chart import get_gaia_chart_generator
+from PiFinder.satellite_catalog import SatelliteCatalog
 from PiFinder.state_snapshot import SnapshotBlock, StateReader, attach_writer
 
 from PiFinder.app.app import App
@@ -58,6 +59,7 @@ from PiFinder.app.startup import (
     start_profiling,
     stop_profiling,
 )
+from PiFinder.ui import sat_groups
 from PiFinder.ui.console import UIConsole
 from PiFinder.ui.base import CurrentSnapshot, UIModule
 from PiFinder.ui.menu_manager import MenuManager
@@ -223,6 +225,12 @@ def main(
             _new_filter = CatalogFilter(shared_state=CurrentSnapshot())
             _new_filter.load_from_config(cfg)
             catalogs.set_catalog_filter(_new_filter)
+
+            # The result of a satellite download that the user asked for with
+            # "Update now" in the Sat groups menu shows on any screen.
+            satellite_catalog = catalogs.get_catalog_by_code("SA")
+            if isinstance(satellite_catalog, SatelliteCatalog):
+                satellite_catalog.on_refresh_done = sat_groups.downloads.post_result
 
             # Load the Gaia catalog in the background, so the first chart
             # does not wait for it. The generator only reads the location and
