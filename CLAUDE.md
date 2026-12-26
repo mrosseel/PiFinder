@@ -48,6 +48,7 @@ scripts/check.sh lint         # ruff check + ruff format --check
 scripts/check.sh format       # ruff format (writes the files)
 scripts/check.sh types        # mypy PiFinder
 scripts/check.sh unit         # pytest -m unit (also: smoke, integration)
+scripts/check.sh indi         # mount tests with the device's INDI (not in "all")
 ```
 
 The integration stage skips the web tests, which need Selenium and a running
@@ -74,6 +75,22 @@ closing the window stops every process it started. Do not start PiFinder with
 `uv run` or with a cedar-detect binary from another folder: `bin/` holds only
 the license.
 
+**Testing without a sky (sky simulator):** to test mount control (INDI GoTo,
+sync, refine), push-to screens or anything that needs a position, use the sky
+simulator. It replaces the plate solves with solves from a model, and can
+follow the INDI telescope simulator as the mount:
+
+```bash
+python/scripts/sky_sim.sh --mount --sky-sim clouds   # PiFinder + indiserver, web on :8080
+```
+
+Drive and check it over HTTP (login once, password `solveit`): start tours and
+scenarios, send a GoTo, read the mount phase and the pointing from
+`/dev/skysim/api/state`, press keys with `/api/key`, take the screen with
+`/api/screen`. Reference: `docs/source/api.rst` ("Sky simulator"). Guide:
+`docs/source/dev_guide.rst` ("Simulating the sky"). Built-in tours and
+scenarios are `.pifinder` files in `sky_sim/`.
+
 **Merge conflicts in `python/locale`:** do not resolve the `.po` and `.mo`
 files by hand. Run `python scripts/merge_translations.py` from `python/` (in
 the dev shell). It keeps the messages of both sides and compiles the `.mo`
@@ -97,7 +114,7 @@ When a `CONTEXT.md` defines a term, prefer that term over synonyms in code comme
 
 **Multi-Process Design:** PiFinder uses a process-based architecture where each major subsystem runs in its own process, communicating via queues and shared state objects:
 
-- **Main Process** (`main.py`) - UI event loop, menu system, user interaction
+- **Main Process** (`main.py` and the `PiFinder.app` package, ADR 0059) - UI event loop, menu system, user interaction. `main.py` reads the options and the log setup, `app/hardware.py` selects the hardware, `app/processes.py` holds the table of the child processes, and `app/app.py` runs the loop with the handlers of `app/handlers/`
 - **Camera Process** - Image capture from various camera types (Pi, debug)
 - **Solver Process** - Plate solving using Tetra3/Cedar libraries for star pattern recognition
 - **GPS Process** - Location/time via GPSD or UBlox direct interface
@@ -192,7 +209,7 @@ Tests use pytest with custom markers for different test types. The smoke tests p
 - **Type Checking:** MyPy with gradual typing adoption
 - **Code Style:** 88-character line length, double quotes, space indentation
 - **Comments:** describe what the code does now, not how it changed. No "previously / no longer / used to / moved from" — history lives in git/jj, not in comments.
-- **No position in the log:** users share the log and the diagnostics records. Log a GPS message or a location with `PiFinder/location_log.py`: `quality()` for the state and the accuracy, `log_position()` for the position (it goes to `location.log`). This applies to `print` and `console.write` too, because they go to the system journal.
+- **No position in the log:** users share the log and the diagnostics records. Log a GPS message or a location with `PiFinder/location_log.py`: `quality()` for the state and the accuracy, `log_position()` for the position (it goes to `location.log`). The altitude and the azimuth of a target also give the position. `without_site()` removes the site from the text of a mount driver. This applies to `print` and `console.write` too, because they go to the system journal.
 - **I18n Support:** Babel integration for multi-language UI
 
 ## NixOS Development

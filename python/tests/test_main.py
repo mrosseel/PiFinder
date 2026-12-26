@@ -2,6 +2,7 @@
 order of the first startup steps."""
 
 import queue
+from types import SimpleNamespace
 
 import pytest
 
@@ -44,7 +45,10 @@ def test_the_data_folders_exist_before_the_log_sink_starts(monkeypatch):
 
     monkeypatch.setattr(main_module, "get_display", get_display)
     with pytest.raises(StopStartup):
-        main_module.main(FakeLogHelper(events))  # type: ignore[arg-type]
+        main_module.main(
+            FakeLogHelper(events),  # type: ignore[arg-type]
+            SimpleNamespace(display_hardware="headless"),  # type: ignore[arg-type]
+        )
     assert events == ["dirs", "log sink start", "display"]
 
 

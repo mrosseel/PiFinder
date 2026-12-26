@@ -144,7 +144,8 @@ three ways to get it:
   It contains the 5 newest records.
 - **When the software runs.**  Use **Download All Logs** on the Logs page of the
   :ref:`web interface <connectivity:web interface>`.  The download contains the 5 newest
-  records.
+  records.  With mount control on, it also contains the journal of the mount INDI server
+  since the last boot (``indiserver-journal.txt``).
 
 In recovery mode, the second line of the screen shows the newest record as **Last fault**,
 with its time.
@@ -446,11 +447,9 @@ Frequently Asked Questions
    mode fully, with accelerometer tracking.
 
 **Can I control my motorized (GoTo) mount with the PiFinder?**
-   Not yet.  This is in active development.  It will rely on INDI support for your mount, so
-   even once the software is ready it may not work with every mount.  Check INDI's
-   supported-mount list at http://drivers.indilib.org/mounts/.  There is no arrival date yet,
-   because it depends on a planned move to a newer OS distribution with a more current version
-   of INDI.
+   Yes, as an experimental feature of the NixOS image.  The PiFinder moves the mount
+   through INDI, so your mount needs an INDI driver.  Check INDI's supported-mount list at
+   http://drivers.indilib.org/mounts/.  See :doc:`mount_control`.
 
 **The operating system clock is wrong.  Does that matter?**
    No.  The PiFinder runs standalone without internet, and the Raspberry Pi has no real-time

@@ -66,6 +66,7 @@
       ./nixos/hardware.nix
       ./nixos/networking.nix
       ./nixos/services.nix
+      ./nixos/indi.nix
       ./nixos/telemetry.nix
       ./nixos/python-env.nix
       ./nixos/migration.nix
@@ -552,6 +553,8 @@
       }).config.system.build.sdImage;
     };
     packages.aarch64-linux = {
+      # The device's INDI, for the mount tests: nix shell .#indi
+      indi = import ./nixos/pkgs/indi.nix { pkgs = pkgsAarch64; };
       migration-tarball = migrationTarball;
       uboot-sd = ubootSD;
       uboot-netboot = ubootNetboot;
@@ -582,6 +585,14 @@
     };
 
     packages.x86_64-linux.pifinder-kernel-cross = pifinderCrossKernel;
+    # The same INDI for a developer desktop.
+    packages.x86_64-linux.indi = import ./nixos/pkgs/indi.nix {
+      pkgs = nixpkgs.legacyPackages.x86_64-linux;
+    };
+
+    # VM test of the indiserver service and its driver FIFO.
+    checks.x86_64-linux.indiserver =
+      nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/indiserver/test.nix;
     # VM test of the telemetry upload.
     checks.x86_64-linux.telemetry-log =
       nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/telemetry-log/test.nix;
