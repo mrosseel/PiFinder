@@ -1038,9 +1038,30 @@ msgid "Solve failed!"
 msgstr "Lösung fehlgeschlagen!"
 
 # AI-TRANSLATED (claude): needs human review
-#: PiFinder/mount_client/control.py:3183
-msgid "Refine stopped"
-msgstr "Verfeinern gestoppt"
+#: PiFinder/ui/mount_page.py
+msgid "5 try again"
+msgstr "5 nochmal"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/mount_client/control.py
+msgid "Off target"
+msgstr "Nicht am Ziel"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/mount_client/control.py
+msgid "No plate solve"
+msgstr "Keine Lösung"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/mount_client/control.py
+msgid "Refine stopped: no plate solve"
+msgstr "Verfeinern gestoppt: keine Lösung"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/mount_client/control.py
+#, python-brace-format
+msgid "Refine stopped: {distance} off target"
+msgstr "Verfeinern gestoppt: {distance} vom Ziel"
 
 # AI-TRANSLATED (claude): needs human review
 #: PiFinder/mount_client/control.py:3228
@@ -7210,13 +7231,13 @@ msgid ""
 "PiFinder: PiFinder corrects each goto for the tilt and the cone error of "
 "the mount. Mount: the mount does this with its own model (OnStep). Start "
 "Build model in the Mount Control menu of the PiFinder to measure the "
-"errors. With a point model, PiFinder does not sync the mount."
+"errors. With a point model, the Mount sync setting is not used."
 msgstr ""
 "PiFinder: PiFinder korrigiert jedes GoTo für die Neigung und den "
 "Konusfehler der Montierung. Montierung: Die Montierung macht das mit "
 "ihrem eigenen Modell (OnStep). Starten Sie Modell erstellen im Menü "
 "Teleskopsteuerung des PiFinder, um die Fehler zu messen. Mit einem "
-"Pointing-Modell synchronisiert PiFinder die Montierung nicht."
+"Pointing-Modell wird die Einstellung Sync Montierung nicht verwendet."
 
 # AI-TRANSLATED (claude): needs human review
 #: PiFinder/ui/point_model.py:129 PiFinder/ui/point_model.py:152

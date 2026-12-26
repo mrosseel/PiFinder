@@ -1045,9 +1045,30 @@ msgid "Solve failed!"
 msgstr "¡Resolución fallida!"
 
 # AI-TRANSLATED (claude): needs human review
-#: PiFinder/mount_client/control.py:3183
-msgid "Refine stopped"
-msgstr "Refinado detenido"
+#: PiFinder/ui/mount_page.py
+msgid "5 try again"
+msgstr "5 repetir"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/mount_client/control.py
+msgid "Off target"
+msgstr "Descentrado"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/mount_client/control.py
+msgid "No plate solve"
+msgstr "Sin resolver"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/mount_client/control.py
+msgid "Refine stopped: no plate solve"
+msgstr "Refinado detenido: sin resolver"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/mount_client/control.py
+#, python-brace-format
+msgid "Refine stopped: {distance} off target"
+msgstr "Refinado detenido: a {distance} del objetivo"
 
 # AI-TRANSLATED (claude): needs human review
 #: PiFinder/mount_client/control.py:3228
@@ -7289,13 +7310,13 @@ msgid ""
 "PiFinder: PiFinder corrects each goto for the tilt and the cone error of "
 "the mount. Mount: the mount does this with its own model (OnStep). Start "
 "Build model in the Mount Control menu of the PiFinder to measure the "
-"errors. With a point model, PiFinder does not sync the mount."
+"errors. With a point model, the Mount sync setting is not used."
 msgstr ""
 "PiFinder: PiFinder corrige cada GoTo por la inclinación y el error de "
 "cono de la montura. Montura: la montura lo hace con su propio modelo "
 "(OnStep). Inicie Crear modelo en el menú Control montura del PiFinder "
-"para medir los errores. Con un modelo de apuntado, PiFinder no sincroniza"
-" la montura."
+"para medir los errores. Con un modelo de apuntado, el ajuste "
+"Sincronizar montura no se usa."
 
 # AI-TRANSLATED (claude): needs human review
 #: PiFinder/ui/point_model.py:129 PiFinder/ui/point_model.py:152
