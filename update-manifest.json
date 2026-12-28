@@ -5,6 +5,20 @@
     "unstable": [
       {
         "available": true,
+        "built_at": "2026-12-28T18:18:19+00:00",
+        "kind": "pr",
+        "label": "PR#342-8137826",
+        "notes": "The system on the device has packages that nothing uses, and each large update downloads them again. This PR removes about 430 MB of 2826 MB (calculated from the packages of a `nixos` build).\n\n| Removed | Size | Why it was there |\n|---|---|---|\n| Source code of all NixOS packages | 207 MB | A default of NixOS. |\n| Desktop program of the GPS service (GTK and more) | 110 MB | gpsd includes it by default. |\n| vim, now nvi (`vi`) | 45 MB | For work over SSH. |\n| NixOS install tools, all except `nixos-version` | 16 MB | A default of NixOS. The PiFinder downloads finished systems. |\n| GStreamer | 25 MB | A plugin of libcamera. picamera2 uses only the Python part of libcamera. |\n\n**The packages cannot come back without a message:** the build of the system fails when it contains the NixOS source, GTK 3 or the GStreamer plugins.\n\n**Effect for users:** `nix run nixpkgs#...` on the device now downloads the package list first. The GPS tools for the terminal (`cgps`, `gpsmon`) stay.\n\n**Tests**\n- The virtual machine tests of the complete app, the diagnostics, the camera switch and the free space check pass on x86_64, with the new libcamera.\n- gpsd without the desktop program builds and has the same terminal tools (checked with NixOS 26.11).\n- Not tested yet: a real camera and a real GPS.\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)",
+        "number": 342,
+        "source_ref": "build/unused-packages-nixos",
+        "source_repo": "mrosseel/PiFinder",
+        "source_sha": "8137826add179249279df55bcbb6edabc2aa945b",
+        "store_path": "/nix/store/hqpasm6l4j0pn0mchj49j2x324689nrf-nixos-system-pifinder-26.05.20261221.d2459b1",
+        "title": "Remove unused packages from the device",
+        "version": "PR#342-8137826"
+      },
+      {
+        "available": true,
         "built_at": "2026-12-26T02:29:43+00:00",
         "kind": "pr",
         "label": "PR#313-d226d43",
@@ -369,6 +383,6 @@
       }
     ]
   },
-  "generated_at": "2026-12-27T19:30:46+00:00",
+  "generated_at": "2026-12-28T18:18:22+00:00",
   "schema": 1
 }
