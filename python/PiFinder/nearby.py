@@ -82,13 +82,14 @@ class Nearby:
         # fires permanently across the RA 0 wrap.
         deviation = great_circle_degrees(ra, dec, self.last_ra, self.last_dec)
         should = (
-            deviation > MAX_DEVIATION or (time.time() - self.last_refresh) > MAX_TIME
+            deviation > MAX_DEVIATION
+            or (time.monotonic() - self.last_refresh) > MAX_TIME
         )
         logger.debug(
             "Should refresh? %s, %s deg, %s s",
             should,
             deviation,
-            time.time() - self.last_refresh,
+            time.monotonic() - self.last_refresh,
         )
         return should
 
@@ -102,7 +103,7 @@ class Nearby:
         ra, dec = aligned.RA, aligned.Dec
         self.last_ra = ra
         self.last_dec = dec
-        self.last_refresh = time.time()
+        self.last_refresh = time.monotonic()
 
         self.result = self.closest_objects_finder.get_closest_objects(
             ra, dec, n=NEAREST_LIST_CAP
@@ -182,7 +183,7 @@ class ClosestObjectsFinder:
 
 # Catalog precedence when one sky object has several listings: M first, then
 # NGC, then the rest.
-_PRECEDENCE = {"M": 2, "NGC": 1}
+CATALOG_PRECEDENCE = {"M": 2, "NGC": 1}
 
 
 def deduplicate_objects(unfiltered_objects) -> ObjectSequence:
@@ -197,7 +198,7 @@ def deduplicate_objects(unfiltered_objects) -> ObjectSequence:
     object_ids = objects.column("object_id")
     codes = objects.column("catalog_code")
     precedence = np.zeros(len(objects), dtype=np.int64)
-    for code, rank in _PRECEDENCE.items():
+    for code, rank in CATALOG_PRECEDENCE.items():
         precedence[codes == code] = rank
     positions = np.arange(len(objects))
     # Sort by object_id, then highest precedence, then earliest position:

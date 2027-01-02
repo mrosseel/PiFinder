@@ -103,6 +103,7 @@ def test_wifi_networks_lists_saved_wifi_connections(sys_utils):
             "id": 0,
             "uuid": "uuid-home",
             "ssid": "My Home Network",
+            "ssid_hex": b"My Home Network".hex(),
             "psk": None,
             "key_mgmt": "WPA-PSK",
         },
@@ -110,6 +111,7 @@ def test_wifi_networks_lists_saved_wifi_connections(sys_utils):
             "id": 1,
             "uuid": "uuid-work",
             "ssid": "Work Network",
+            "ssid_hex": b"Work Network".hex(),
             "psk": None,
             "key_mgmt": "WPA-PSK",
         },
@@ -125,8 +127,30 @@ def test_wifi_networks_bad_or_missing_ssid(sys_utils):
         ],
     )
     net.populate_wifi_networks()
-    assert [n["ssid"] for n in net._wifi_networks] == ["caf�", ""]
+    # Not UTF-8: shown as ISO 8859-1, as NetworkManager does.
+    assert [n["ssid"] for n in net._wifi_networks] == ["café", ""]
     assert [n["uuid"] for n in net._wifi_networks] == ["uuid-bad", "uuid-none"]
+
+
+def test_local_name_is_the_name_that_avahi_announces(sys_utils, monkeypatch):
+    bus = mock.MagicMock()
+    bus.get_object.return_value.GetHostNameFqdn.return_value = "pifinder-2.local"
+    monkeypatch.setattr(sys_utils, "_get_system_bus", lambda: bus)
+    assert _network(sys_utils).get_local_name() == "pifinder-2.local"
+
+
+def test_local_name_without_avahi_is_the_hostname(sys_utils, monkeypatch):
+    class DBusException(Exception):
+        pass
+
+    def no_bus():
+        raise DBusException("no answer")
+
+    monkeypatch.setattr(sys_utils.dbus, "DBusException", DBusException)
+    monkeypatch.setattr(sys_utils, "_get_system_bus", no_bus)
+    net = _network(sys_utils)
+    monkeypatch.setattr(net, "get_host_name", lambda: "myscope")
+    assert net.get_local_name() == "myscope.local"
 
 
 @pytest.fixture
@@ -141,6 +165,7 @@ def host_name_calls(sys_utils, monkeypatch, tmp_path):
 
     monkeypatch.setattr(sys_utils.subprocess, "run", fake_run)
     monkeypatch.setenv("PIFINDER_DATA", str(tmp_path))
+    monkeypatch.setattr(sys_utils, "HOSTNAME_FILE", tmp_path / "hostname")
     return calls, results, tmp_path
 
 
@@ -176,7 +201,7 @@ def test_set_host_name_sets_kernel_and_avahi_and_persists(
         ["sudo", "hostname", "pf-rich"],
         ["sudo", "avahi-set-host-name", "pf-rich"],
     ]
-    assert (data_dir / "hostname").read_text() == "pf-rich"
+    assert (data_dir / "hostname").read_text() == "pf-rich\n"
 
 
 def test_set_host_name_restarts_avahi_when_rename_fails(
@@ -188,7 +213,7 @@ def test_set_host_name_restarts_avahi_when_rename_fails(
     monkeypatch.setattr(net, "get_host_name", lambda: "pifinder")
     net.set_host_name("pf-rich")
     assert calls[-1] == ["sudo", "systemctl", "restart", "avahi-daemon.service"]
-    assert (data_dir / "hostname").read_text() == "pf-rich"
+    assert (data_dir / "hostname").read_text() == "pf-rich\n"
 
 
 def test_upgrade_progress_missing_status_failed_service(

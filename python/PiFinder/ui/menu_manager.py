@@ -104,7 +104,11 @@ def dyn_menu_equipment(cfg):
         "items": telescope_menu_items,
     }
 
-    equipment_menu_item["items"] = [telescope_menu, eyepiece_menu]
+    equipment_menu_item["items"] = [
+        telescope_menu,
+        eyepiece_menu,
+        menu_structure.mount_menu,
+    ]
 
 
 # The most screens in the stack. LEFT goes back one screen at a time.
@@ -133,6 +137,7 @@ class MenuManager:
         self._stack_anim_end: float = 0
         self._stack_anim_seconds: float = 0
         self._stack_anim_direction: int = 0
+        self._stack_top_private: bool = False
 
         self.stack: list[UIModule] = []
         self.add_to_stack(menu_structure.pifinder_menu)
@@ -177,6 +182,7 @@ class MenuManager:
     def remove_from_stack(self) -> None:
         if len(self.stack) > 1:
             self._stack_top_image = self.stack[-1].screen.copy()
+            self._stack_top_private = self.stack[-1].private_screen
             self.stack[-1].inactive()
             self.stack.pop()
             self.stack[-1].active()
@@ -210,6 +216,10 @@ class MenuManager:
         item dict
         """
         if self.stack:
+            # The release of a held arrow goes to the top screen, which is
+            # the new one after this call. The screen that got the hold
+            # ends it now: a mount that it moves stops.
+            self.stack[-1].arrow_hold_end()
             # Each covered screen gets the call: it can hold the camera
             # exposure, and the new screen needs the usual one.
             self.stack[-1].inactive()
@@ -249,7 +259,7 @@ class MenuManager:
                 oldest.inactive()
 
     def message(self, message: str, timeout: float) -> None:
-        self.stack[-1].message(message, timeout)
+        self.stack[-1].message(message, timeout, private=self.is_private())
 
     def _cut_stack(self, depth: int) -> None:
         """Keeps the bottom ``depth`` screens. A running slide animation
@@ -345,9 +355,10 @@ class MenuManager:
             else:
                 top_image = self.stack[-1].screen
                 bottom_image = self.stack[-2].screen
-            bottom_image.paste(top_image, (top_pos, 0))
+            frame = bottom_image.copy()
+            frame.paste(top_image, (top_pos, 0))
 
-            self.update_screen(bottom_image)
+            self.update_screen(frame)
         else:
             self.update_screen(self.stack[-1].screen)
 
@@ -367,14 +378,34 @@ class MenuManager:
                 self._published_ui_state = ui_state
             self.ui_log.page(self.page_name())
 
-        if time.time() < UIModule.message_until:
+        if time.monotonic() < UIModule.message_until:
             return None
 
         self.display_class.device.display(screen_to_display)
         UIModule.frame_rate.tick()
 
         if self.shared_state:
+            if self.is_private():
+                screen_to_display = self.stack[-1].private_notice()
             UIModule.publish_screen(self.shared_state, screen_to_display)
+
+    def is_private(self) -> bool:
+        """
+        True if the display shows a private screen (UIModule.private_screen).
+        An animation also shows a part of the screen below, or of the screen
+        that the user left.
+        """
+        if self.stack[-1].private_screen:
+            return True
+        if self._stack_anim_end <= time.monotonic():
+            return False
+        return self._stack_top_private or any(ui.private_screen for ui in self.stack)
+
+    def screen_to_save(self) -> Image.Image:
+        """The screen of the current module, for a file in PiFinder_data."""
+        if self.is_private():
+            return self.stack[-1].private_notice()
+        return self.stack[-1].screen.copy()
 
     def page_name(self) -> str:
         """The page on the screen, for the recording: its class, and the
@@ -401,6 +432,17 @@ class MenuManager:
             return
 
         self.stack[-1].key_number(number)
+
+    def key_long_number(self, number: int, held: bool = False) -> None:
+        """A long press of a number key. ``held``: the key is still down,
+        and HOLD_END comes at the release (arrow_hold_end)."""
+        if self.help_images is not None:
+            # Exit help
+            self.help_images = None
+            self.update()
+            return
+
+        self.stack[-1].key_long_number(number, held)
 
     def key_plus(self):
         self.stack[-1].key_plus()
@@ -448,6 +490,9 @@ class MenuManager:
         pass
 
     def key_long_right(self):
+        if getattr(self.stack[-1], "holds_arrows", False):
+            # The screen moves something while RIGHT is held.
+            return
         # jump to the most recent object; recent_list() is newest first
         if self.stack[-1].item_definition.get("label") != "object_details":
             recent_list = self.ui_state.recent_list()
@@ -462,10 +507,23 @@ class MenuManager:
                 }
                 self.add_to_stack(object_item_definition)
 
+    def arrow_hold(self, direction: str) -> None:
+        """An arrow is held down: "up", "down", "left" or "right"."""
+        if self.help_images is not None or self.marking_menu_stack:
+            return
+        self.stack[-1].arrow_hold(direction)
+
+    def arrow_hold_end(self) -> None:
+        """The held arrow, or the key of a held long press, was released."""
+        self.stack[-1].arrow_hold_end()
+
     def key_long_left(self):
         """
         Return to top of menu
         """
+        if getattr(self.stack[-1], "holds_arrows", False):
+            # The screen moves something while LEFT is held.
+            return
         if self.help_images is not None:
             # Exit help
             self.help_images = None

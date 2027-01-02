@@ -15,17 +15,31 @@ import time
 import pytz
 
 from typing import Any, Callable, TYPE_CHECKING
+from PiFinder.mount_client import indi_drivers, track_rates
 from PiFinder import utils, calc_utils
+from PiFinder.mount_client import network as mount_network
+from PiFinder.mount_client.settings import (
+    OPTIONS,
+    TYPE_ANSWERED_OPTION,
+    MountSettings,
+    altitude_limits_fault,
+)
 from PiFinder import stop_request, timez
 from PiFinder.location_log import log_position
 from PiFinder.locations import Location as SavedLocation
 from PiFinder.optics import resolve_camera_profile, resolve_lens
 from PiFinder.state import Location
 from PiFinder.ui.base import CurrentSnapshot, UIModule
+from PiFinder.ui.mount_page import (
+    ask_mount_type,
+    step_command,
+    step_reset_message,
+)
 from PiFinder.ui.software import UIReleaseNotes
 from PiFinder.ui.textentry import UITextEntry
 from PiFinder.catalogs import CatalogFilter
 from PiFinder.telemetry_remote import server_address
+from PiFinder.types.positioning import SelectSolver
 from PiFinder.composite_object import CompositeObject, MagnitudeObject, SizeObject
 
 if TYPE_CHECKING:
@@ -54,6 +68,13 @@ def show_advanced_message(ui_module: UIModule) -> None:
     """
     ui_module.message(_("Options for\nDIY PiFinders"), 2)
     return
+
+
+def apply_bluetooth_power(ui_module: UIModule) -> None:
+    """Turn the Bluetooth radio on or off after a change of the setting."""
+    sys_utils.set_bluetooth_power(
+        ui_module.config_object.get_option("bluetooth") == "On"
+    )
 
 
 def reset_filters(ui_module: UIModule) -> None:
@@ -109,6 +130,25 @@ def apply_show_fps(ui_module: UIModule) -> None:
     show_fps = ui_module.config_object.get_option("show_fps", False)
     UIModule.frame_rate.visible = show_fps
     ui_module.ui_state.set_show_fps(show_fps)
+
+
+def apply_solver_full_frame(ui_module: UIModule) -> None:
+    """Tell the camera to solve on the whole sensor or on the square crop.
+
+    The camera process reads the option once at start, so the change goes to
+    it as a command. It takes effect from the next frame.
+    """
+    full_frame = ui_module.config_object.get_option("solver_full_frame", True)
+    ui_module.command_queues["camera"].put(
+        "solver_full_frame:" + ("on" if full_frame else "off")
+    )
+
+
+def apply_solver_choice(ui_module: UIModule) -> None:
+    """Tell the solver process which plate solver to use from the next frame."""
+    ui_module.command_queues["align_command"].put(
+        SelectSolver(ui_module.config_object.get_option("solver_choice"))
+    )
 
 
 def apply_sound_volume(ui_module: UIModule) -> None:
@@ -201,6 +241,108 @@ def shutdown(ui_module: UIModule) -> None:
     ui_module.command_queues["ui_queue"].put("play_shutdown_sound")
 
 
+def mount_settings_changed(ui_module: UIModule) -> None:
+    """The mount process applies the new mount settings at once."""
+    mount_queue = ui_module.command_queues.get("mountcontrol")
+    if mount_queue is not None:
+        mount_queue.put({"type": "reload_config"})
+
+
+def mount_selected(ui_module: UIModule) -> None:
+    """The Mount Type belongs to the mount, so the user must tell it for each
+    mount that they select. The mount process does not connect before that. A Nexus
+    DSC has only one link to the PiFinder, its own WiFi."""
+    cfg = ui_module.config_object
+    cfg.set_option(TYPE_ANSWERED_OPTION, False)
+    if cfg.get_option(OPTIONS["model"]) == indi_drivers.NEXUS:
+        cfg.set_option(OPTIONS["connection"], "wifi")
+        cfg.set_option(OPTIONS["address"], indi_drivers.NEXUS_ADDRESS)
+    mount_settings_changed(ui_module)
+    ui_module.jump_to_label("mount_type")
+
+
+def mount_type_selected(ui_module: UIModule) -> None:
+    """The user told how the mount stands: Push-To and the mount use it."""
+    ui_module.config_object.set_option(TYPE_ANSWERED_OPTION, True)
+    mount_settings_changed(ui_module)
+
+
+def mount_type_missing(ui_module: UIModule) -> bool:
+    """True when the Mount Type has no answer for the selected mount."""
+    return MountSettings.from_config(ui_module.config_object).type_missing
+
+
+def mount_control_is_off(ui_module: UIModule) -> str:
+    """Why a mount setting has no effect with Mount Control off, or ""."""
+    if ui_module.config_object.get_option(OPTIONS["enabled"]):
+        return ""
+    # TRANSLATORS: "Mount Control" is a menu item. At most 15 characters on
+    # each line (128 px).
+    return _("Turn on\nMount Control\nfirst")
+
+
+def mount_turned_on(ui_module: UIModule) -> None:
+    """Mount control on or off, with the Mount Type question when needed."""
+    mount_settings_changed(ui_module)
+    ask_mount_type(ui_module)
+
+
+def mount_altitude_fault(ui_module: UIModule, option: str, value: int) -> str:
+    """Why the mount cannot use the new altitude limit, or ""."""
+    settings = MountSettings.from_config(ui_module.config_object)
+    if option == OPTIONS["min_alt"]:
+        return altitude_limits_fault(value, settings.max_alt)
+    return altitude_limits_fault(settings.min_alt, value)
+
+
+def mount_sync_not_used(ui_module: UIModule) -> str:
+    """Why the Mount sync setting has no effect now, or ""."""
+    if reason := mount_control_is_off(ui_module):
+        return reason
+    if MountSettings.from_config(ui_module.config_object).sync_used:
+        return ""
+    return _("Not used with\npoint model")
+
+
+def mount_track_rate_changed(ui_module: UIModule) -> None:
+    """A fixed track rate applies at once. Auto tracks at the sidereal rate
+    until the next goto selects the rate of its object."""
+    rate = ui_module.config_object.get_option(track_rates.OPTION, track_rates.AUTO)
+    if rate not in track_rates.TRACK_RATES:
+        rate = track_rates.SIDEREAL
+    mount_queue = ui_module.command_queues.get("mountcontrol")
+    if mount_queue is not None:
+        mount_queue.put({"type": "set_track_rate", "rate": rate})
+
+
+def mount_network_changed(ui_module: UIModule) -> None:
+    """Advanced > Mount Network: the firewall follows the marker file."""
+    mount_network.set_mount_network(
+        bool(ui_module.config_object.get_option("mount_network"))
+    )
+
+
+def mount_reconnect(ui_module: UIModule) -> None:
+    """Connect the mount again, for a mount that shows as connected but
+    does not answer. A parked mount stays parked."""
+    if ask_mount_type(ui_module):
+        return
+    mount_queue = ui_module.command_queues.get("mountcontrol")
+    if mount_queue is not None:
+        mount_queue.put({"type": "init"})
+    ui_module.message(_("Reconnecting"), 1)
+
+
+def mount_reset_step(ui_module: UIModule) -> None:
+    """Set the manual move step of the mount to 20 % of the true field of
+    view of the eyepiece, as the mount page does when it opens."""
+    mount_queue = ui_module.command_queues.get("mountcontrol")
+    command = step_command(ui_module.config_object.equipment.calc_tfov())
+    if mount_queue is not None and command is not None:
+        mount_queue.put(command)
+    ui_module.message(step_reset_message(), 1.5)
+
+
 def restart_pifinder(ui_module: UIModule) -> None:
     """
     Uses systemctl to restart the PiFinder
@@ -253,17 +395,11 @@ def get_camera_lens(ui_module: UIModule) -> list[str]:
     arbitrary first entry, and so an unrecognised sensor leaves the lens menu
     openable instead of raising while it is built.
 
-    Both halves come from ``shared_state`` for the same reason: it is the only
-    view of the lens that is current. This process loaded its ``Config`` at
-    boot and reloads it only on an explicit ``reload_config``, so once lens
-    self-heal writes a lens from the integrator (see
-    :class:`PiFinder.integrator.LensSelfHeal`), ``config_object`` still holds
-    the *assumed* lens. Reading it here would show the wrong lens on the one
-    screen whose whole job is to say which lens is fitted -- and because
-    ``text_menu`` writes the highlighted entry on select, confirming that
-    stale value would state a lens the device measured itself out of, tighten
-    the FOV gate around it, and stop solving for good (self-heal only ever
-    writes into an absence, so it cannot undo that). ``shared_state`` is
+    Both halves come from ``shared_state``: it holds the lens that the solver
+    uses now. ``text_menu`` writes the highlighted entry on select, so a wrong
+    entry here would state a lens that is not fitted, tighten the FOV gate
+    around it, and stop solving for good (self-heal only ever writes into an
+    absence, so it cannot undo that). ``shared_state`` is
     seeded from config when it is built and republished by both the menu's own
     ``set_camera_lens`` and self-heal, so it is never behind.
     """
@@ -336,6 +472,49 @@ def go_wifi_cli(ui_module: UIModule) -> None:
     ui_module.message(_("WiFi to Client"), 2)
     sys_utils.go_wifi_cli()
     restart_system(ui_module)
+
+
+def backup_to_share(ui_module: UIModule) -> None:
+    """Writes the backup zip to PiFinder_data. The user copies it from the
+    Samba share. The zip has no WiFi passwords, and the message says so."""
+    ui_module.message(_("Backup..."), 1)
+    try:
+        sys_utils.backup_userdata()
+    except OSError as e:
+        logger.warning("Could not write the backup: %s", e)
+        ui_module.message(_("Backup\nfailed"), 3)
+        return
+    ui_module.message(_("In PiFinder_data\nno WiFi pwds"), 4)
+
+
+def get_debug_logging(ui_module: UIModule) -> list[str]:
+    return ["on" if utils.debug_logging_on() else "off"]
+
+
+def debug_logging_on(ui_module: UIModule) -> None:
+    """Debug logging for all processes until the next boot."""
+    try:
+        utils.set_debug_logging(True)
+    except OSError as e:
+        logger.warning("Could not enable debug logging: %s", e)
+        ui_module.message(_("Debug log\nfailed"), 2)
+        return
+    # WARNING, so that the default log shows when debug was on.
+    logger.warning("Debug logging on")
+    ui_module.message(_("Debug log on\nuntil reboot"), 2)
+    ui_module.remove_from_stack()
+
+
+def debug_logging_off(ui_module: UIModule) -> None:
+    try:
+        utils.set_debug_logging(False)
+    except OSError as e:
+        logger.warning("Could not disable debug logging: %s", e)
+        ui_module.message(_("Debug log\nfailed"), 2)
+        return
+    logger.warning("Debug logging off")
+    ui_module.message(_("Debug log off"), 2)
+    ui_module.remove_from_stack()
 
 
 def get_wifi_mode(ui_module: UIModule) -> list[str]:
@@ -472,8 +651,8 @@ def create_custom_object_from_coords(
     """
     # Generate unique sequence number for custom objects
     # Use negative numbers to distinguish from regular catalog objects
-    current_time_ms = int(time.time() * 1000)
-    unique_id = -(current_time_ms % 1000000)  # Negative ID for custom objects
+    now_ms = time.monotonic_ns() // 1_000_000
+    unique_id = -(now_ms % 1000000)  # Negative ID for custom objects
 
     # Generate automatic name and get the sequence number from it
     custom_name = generate_custom_object_name(ui_module)
@@ -485,7 +664,7 @@ def create_custom_object_from_coords(
     # Generate description with coordinates in all supported formats
     description = generate_coordinate_description(ra_deg, dec_deg)
 
-    # Create the CompositeObject following the pattern from pos_server.py
+    # Create the CompositeObject following the pattern from telescope_server/lx200.py
     custom_object = CompositeObject.from_dict(
         {
             "id": -1,

@@ -45,6 +45,7 @@ Start
        Start --> Align
        Start --> AlignDay["Align (Day)"]
        Start --> GPS["GPS Status"]
+       Start --> CW["Connect"]
 
 Focus
    Magnified views of the four brightest stars the camera sees, with an **HFD**
@@ -67,6 +68,17 @@ GPS Status
    The current GPS fix: satellites in view, lock state, and the location and
    time the PiFinder acquired.  You can also reach this screen from Tools,
    under Place & Time.
+Connect
+   A QR code that connects your phone to the WiFi of the PiFinder.  Press
+   **SQUARE** to see the name and the password as text.  In Client mode, it
+   shows the network that the PiFinder uses.  The text also shows the address
+   of the PiFinder, such as ``pifinder.local``.  See :doc:`connectivity`.
+
+   **RIGHT** opens **Web Login**: a QR code that opens the web interface on your
+   phone and logs you in.  The code in it works for a few minutes only.  Press **SQUARE** to see the
+   address, the IP address and the password.  After you change the password, the screen does
+   not show it.  The web interface and screenshots do not show these two
+   screens.
 
 
 Chart
@@ -205,7 +217,7 @@ The Settings menu holds every user-configurable item.  See
        Settings --> IM["Image"]
        Settings --> CE["Camera Exp"]
        Settings --> WM["WiFi Mode"]
-       Settings --> MT["Mount Type"]
+       Settings --> BT["Bluetooth"]
        Settings --> ADV["Advanced"]
        Settings --> IMU["IMU Sensit."]
        ADV --> PFT["PiFinder Type"]
@@ -213,6 +225,8 @@ The Settings menu holds every user-configurable item.  See
        ADV --> GPS["GPS Settings"]
        GPS --> GT["GPS Type"]
        GPS --> GB["GPS Baud Rate"]
+       ADV --> GN["GoTo Names"]
+       ADV --> MN["Mount Network"]
 
 User Pref
    Day-to-day interface preferences.
@@ -278,9 +292,23 @@ Camera Exp
 WiFi Mode
    Switch between Client Mode (join an existing network) and AP Mode (the
    PiFinder serves its own PiFinderAP network).  See :ref:`connectivity:wifi`.
-Mount Type
-   Tell the PiFinder whether your telescope is Alt/Az or Equatorial.  Changing
-   this restarts the PiFinder.
+Bluetooth
+   Connect a Bluetooth keyboard or remote.  Bluetooth is off by default to save
+   power.  To turn it on, select Power, then On.  Next, select Devices.  Set the
+   keyboard to pairing mode, wait until it is in the list, and press **RIGHT**
+   two times.  Some keyboards ask for a code.  Type the code on the screen with
+   the keyboard, then press Enter.
+   A paired device connects again by itself.  A check mark shows a connected
+   device.  Disconnect and Forget are on the screen of the device.
+
+   The arrows, the digits, **+** and **-** act as the same keys of the PiFinder.
+   Enter and Space are **SQUARE**.  Esc and Backspace are **LEFT**.  A long press
+   works as on the PiFinder, with one difference.  To move a mount while you hold
+   an arrow, use the keys of the PiFinder.
+
+   You can also connect headsets and speakers, but the PiFinder does not play
+   sound through them yet.
+
 Advanced
    Hardware setup that you normally configure once on a DIY build.  Opening it
    shows a brief "Options for DIY PiFinders" reminder, because on a fully built
@@ -311,6 +339,17 @@ Advanced
          Serial speed for the receiver.  rev4 PiFinders carry a 10th-generation
          UBlox receiver and run at 115200.  The older receiver in v3 and v2.5
          PiFinders runs at 9600.
+   GoTo Names
+      A GoTo from SkySafari or Stellarium sends only a position.  With this on,
+      the PiFinder shows the catalog object at that position, for example
+      **M 52**.  With this off, it shows a **PUSH** object with only the
+      position.  Values: Off, On.  The default is On.
+   Mount Network
+      Lets an INDI client such as KStars/Ekos use the mount directly, on port
+      7625.  The INDI server of the mount runs only while mount control is on.
+      With this off, only the PiFinder uses the mount, and INDI clients connect
+      to the PiFinder on port 7624.  Values: Off, On.  The default is Off.  See
+      :ref:`mount_control:skysafari and other indi clients`.
 IMU Sensit.
    How readily telescope motion switches pointing from a camera solve to the
    motion-sensor estimate.  Values: Off (ignore the sensor), Very Low, Low,
@@ -328,9 +367,11 @@ information or perform actions.  See :ref:`user_guide:tools`.
    flowchart LR
        Tools --> Status
        Tools --> Equipment
+       Equipment --> Mount
        Tools --> PnT["Place & Time"]
        Tools --> Console
        Tools --> SU["Software Upd"]
+       Tools --> Diag["Diagnostics"]
        Tools --> TM["Test Mode"]
        Tools --> Exp["Experimental"]
        Tools --> Power
@@ -345,7 +386,11 @@ information or perform actions.  See :ref:`user_guide:tools`.
        Exp --> PA["Polar Align"]
        Exp --> DT["Dev Tools"]
        DT --> DM["Dev Mode"]
+       DT --> FF["Full Frame"]
+       DT --> Sol["Solver"]
        DT --> Tel["Telemetry"]
+       Diag --> Report
+       Diag --> DL["Debug Log"]
        Power --> Shutdown
        Power --> Restart
 
@@ -353,8 +398,75 @@ Status
    The PiFinder's current state: solver status, WiFi mode and address, GPS, and
    more.  See :ref:`user_guide:status screen`.
 Equipment
-   Select your active telescope and eyepiece.  The screen shows the resulting
-   magnification and field of view.  See :doc:`equipment`.
+   Select your active telescope and eyepiece, and set up the mount.  The screen
+   shows the resulting magnification and field of view, and the Mount Type.  See
+   :doc:`equipment`.
+
+   Mount
+      How the telescope stands, and the settings of a GoTo mount.  With Mount
+      Control off, only the first two items have an effect.  The others are
+      dark.  See :doc:`mount_control`.
+
+      Mount Type
+         Values: Alt/Az, Equatorial.  Push-To shows its distances in Alt/Az or
+         in RA/Dec, and a GoTo mount moves with this type.  The PiFinder asks
+         for it when you turn Mount Control on or select another mount.
+      Mount Control
+         Values: Off (default), On.  On: the PiFinder drives the mount.
+      Mount status
+         The status page of the mount: connection, driver, tracking,
+         position, settings and the last fault.  Up and down scroll.
+      Select mount
+         The mount model, by manufacturer, from the installed INDI drivers.  The
+         PiFinder then asks for the Mount Type.
+      Arrows
+         Values: Eyepiece view (default), Compass.  What the direction keys and
+         the arrows move to on the mount page.
+      Reset step
+         The step of a manual move goes back to 20% of the eyepiece field of
+         view.
+      Tracking
+         Values: Off, On (default).  Off: the mount does not track, also after
+         a connect, an unpark or a goto.
+      Mount sync
+         Values: Off, On (default).  Off: the PiFinder never syncs the mount.
+         It adds the offset from the plate solves to each goto.
+      Point model
+         Values: Off (default), PiFinder, OnStep.  PiFinder: each goto gets a
+         correction for the tilt and the cone error of the mount.  OnStep: an
+         OnStep mount does this with its own model.
+      Build model
+         Measures the errors of the mount for the point model.  The page asks
+         first, because the telescope goes one time around the sky.
+      Track Rate
+         Values: Auto (default), Sidereal, Lunar, Solar.  Auto: the lunar rate
+         for the Moon, the solar rate for the Sun, the sidereal rate for all
+         other objects.
+      Connection
+         Values: USB, WiFi.
+      WiFi Address
+         Values: Driver default, OnStep 192.168.0.1, SkyWatcher 192.168.4.1.
+         Other addresses: the Mount page of the web interface.
+      Port
+         Values: Auto (default), /dev/ttyUSB0, /dev/ttyUSB1, /dev/ttyACM0,
+         /dev/ttyACM1.
+      Baud Rate
+         Values: 9600, 19200, 38400, 57600, 115200.
+      Reconnect
+         Connect the mount again, for a mount that does not answer.
+      Min altitude
+         A whole number of degrees, or Off.  Default 0°.  No goto or move below
+         this altitude.
+      Max altitude
+         A whole number of degrees, or Off.  Default Off.  No goto or move above
+         this altitude, and the mount stops when it tracks an object up to it.
+      Set mount limit
+         Values: Off (default), On.  On: the PiFinder writes the minimum
+         altitude to the mount's own limit.
+      Keep centred
+         Values: Off (default), On.  On: after a goto, the PiFinder centres
+         the object again when it drifts more than a quarter of the field
+         of view off centre.
 Place & Time
    Manage your observing location and the clock.
 
@@ -381,6 +493,18 @@ Console
 Software Upd
    Download and install software updates over WiFi.  See
    :ref:`user_guide:update software`.
+Diagnostics
+   Information for the PiFinder team when you ask for help.  See
+   :ref:`troubleshooting:sending diagnostics to the pifinder team`.
+
+   Report
+      A summary of the state of the PiFinder and the last errors.  **SQUARE**
+      shows it as QR codes.  Take a photo of each page and send the photos.
+      Press **SQUARE** again for a QR video with more of the log.  Film it for
+      10 seconds and send the video.
+   Debug Log
+      On or Off.  On records more detail in the log.  It stops when you switch
+      off or reboot the PiFinder.
 Test Mode
    A demo/debug mode that solves a saved image from disk.  It blocks real use at
    night but lets you explore the PiFinder's features indoors.
@@ -400,11 +524,40 @@ Experimental
          development builds and builds of open pull requests.  See
          :ref:`user_guide:update software`.
 
+      Full Frame
+         On or Off.  On (the default) plate solves on the whole camera sensor.
+         Off solves on the square in the middle of the sensor, which is the
+         area the camera preview shows.  The whole sensor finds about twice as
+         much sky, so it solves more often.  Use Off only to compare the two.
+
+      Solver
+         The plate solver, to compare them on the same sky.  A change applies
+         from the next image.  Telemetry records which solver ran.
+
+         Cedar
+            The normal solver.
+         Cedar .005
+            The normal solver with a smaller match radius, so it can accept a
+            solve with 6 stars.
+         Cedar .005 S5
+            As Cedar .005.  When an image does not solve, it looks for fainter
+            stars and tries again.  A failed image can take up to 2 seconds.
+         Tetra3rs
+            A different, much faster solver, still in early development.  It
+            also tries again with fainter stars.  If Tetra3rs has an error,
+            Cedar takes over.
+         Tetra3rs Hint
+            As Tetra3rs, but it first looks for the stars near the last solve.
+            This can solve an image with only 3 to 6 stars, while the telescope
+            stands still or tracks.
+
       Telemetry
          Record the IMU and plate solve data from a session, optionally
          including camera Images.  The section Raw IMU adds the readings of the
          gyroscope and the accelerometer, 100 each second (about 15 MB for each
-         hour).  Save to has the values SD card, Server and Both.
+         hour).  The section Full Frame saves the image of the whole camera
+         sensor for each plate solve, in place of the square of Images (about
+         1 MB for each image).  Save to has the values SD card, Server and Both.
          With Server the recording goes to your own computer
          and not to the SD card.  Enter its address on the Tools page of the
          web interface.  Your GPS location is not sent.  Load a saved recording to replay it.  This

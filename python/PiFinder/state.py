@@ -179,6 +179,8 @@ class SQM:
     value: float = 20.15  # mag/arcsec² - default typical dark sky value
     source: str = "None"  # "None", "Radiometer", "Manual", legacy "Calculated"
     last_update: Optional[str] = None  # ISO timestamp of last update
+    # The time.monotonic() of the last update, for its age.
+    updated_at: Optional[float] = None
 
     def __str__(self):
         return (
@@ -188,8 +190,10 @@ class SQM:
         )
 
     def to_dict(self):
-        """Convert the SQM object to a dictionary."""
-        return asdict(self)
+        """The value for the web API, without the internal ``updated_at``."""
+        values = asdict(self)
+        del values["updated_at"]
+        return values
 
     def to_json(self):
         """Convert the SQM object to a JSON string."""
@@ -338,6 +342,11 @@ class SharedStateObj:
         self.__datetime_time = None
         self.__datetime_manual = False  # True when manually set, blocks GPS overrides
         self.__screen = None
+        # The code of the Web Login screen (login_code.py). It logs a browser
+        # in, so it is not in __repr__, __str__ or an API. Keep the previous
+        # code during renewal so a code scanned just before rotation works.
+        self.__login_code = None
+        self.__previous_login_code = None
         self.__target_pixel = config.Config().active_target_pixel()
         self.__arch = None
         self.__camera_align = False
@@ -362,6 +371,11 @@ class SharedStateObj:
         self.__cam_raw_full_answer = 0  # Newest request id with an answer
         self.__cam_raw_full: Optional["np.ndarray"] = None
         self.__sqm_radiometer_sample = None
+        # The full-frame mapping between the 512x512 display frame and the
+        # solve frame (SolveGeometry.as_dict()), set by the camera process.
+        # None when the camera solves on the display frame only. Each frame's
+        # metadata ("solve_full_frame") says whether that frame used it.
+        self.__solve_geometry = None
         # The last raw IMU readings, and if a telemetry recording wants them.
         self.__imu_raw: Optional[list] = None
         self.__imu_raw_wanted = False
@@ -383,6 +397,11 @@ class SharedStateObj:
         self.__tz_finder_thread.start()
         self.__current_ui_state = None
         self.__test_mode = False
+        self.__mount_status = None
+        self.__mount_info = None
+        self.__mount_events: Optional[list] = None
+        # The status of the sky simulator while it runs, else None.
+        self.__sky_sim = None
         self.__publish_all()
 
     def __publish_all(self):
@@ -405,6 +424,9 @@ class SharedStateObj:
         publish("camera_lens", self.__camera_lens)
         publish("optical_train_known", self.__optical_train_known)
         publish("test_mode", self.__test_mode)
+        publish("mount_status", self.__mount_status)
+        publish("mount_info", self.__mount_info)
+        publish("sky_sim", self.__sky_sim)
 
     def __publish_datetime(self):
         # The stored time and when it was stored: a reader adds the time
@@ -552,6 +574,12 @@ class SharedStateObj:
         self.__optical_train_known = bool(v)
         state_snapshot.publish("optical_train_known", self.__optical_train_known)
 
+    def solve_geometry(self):
+        return self.__solve_geometry
+
+    def set_solve_geometry(self, v):
+        self.__solve_geometry = v
+
     def sats(self):
         return self.__sats
 
@@ -676,7 +704,7 @@ class SharedStateObj:
         if self.__datetime is None:
             return self.__datetime
         return self.__datetime + datetime.timedelta(
-            seconds=time.time() - self.__datetime_time
+            seconds=time.monotonic() - self.__datetime_time
         )
 
     def local_datetime(self):
@@ -724,7 +752,7 @@ class SharedStateObj:
             dt = dt.astimezone(pytz.utc)
 
         if force:
-            self.__datetime_time = time.time()
+            self.__datetime_time = time.monotonic()
             self.__datetime = dt
             self.__datetime_manual = True
             self.__publish_datetime()
@@ -735,7 +763,7 @@ class SharedStateObj:
             return
 
         if self.__datetime is None:
-            self.__datetime_time = time.time()
+            self.__datetime_time = time.monotonic()
             self.__datetime = dt
             self.__publish_datetime()
         else:
@@ -743,10 +771,10 @@ class SharedStateObj:
             # as some gps recievers send multiple updates that can
             # rewind and fastforward the clock
             curtime = self.__datetime + datetime.timedelta(
-                seconds=time.time() - self.__datetime_time
+                seconds=time.monotonic() - self.__datetime_time
             )
             if curtime < dt:
-                self.__datetime_time = time.time()
+                self.__datetime_time = time.monotonic()
                 self.__datetime = dt
                 self.__publish_datetime()
 
@@ -762,6 +790,22 @@ class SharedStateObj:
 
     def set_screen(self, v):
         self.__screen = v
+
+    def login_code(self):
+        return self.__login_code
+
+    def login_codes(self):
+        return tuple(
+            c for c in (self.__login_code, self.__previous_login_code) if c is not None
+        )
+
+    def set_login_code(self, v):
+        if v is None:
+            self.__login_code = None
+            self.__previous_login_code = None
+        elif v != self.__login_code:
+            self.__previous_login_code = self.__login_code
+            self.__login_code = v
 
     def cam_raw(self):
         return self.__cam_raw
@@ -886,3 +930,35 @@ class SharedStateObj:
     def set_test_mode(self, v: bool):
         self.__test_mode = v
         state_snapshot.publish("test_mode", v)
+
+    def mount_status(self):
+        """The live MountStatus from the mount process, or None."""
+        return self.__mount_status
+
+    def set_mount_status(self, v):
+        self.__mount_status = v
+        state_snapshot.publish("mount_status", v)
+
+    def mount_info(self):
+        """The MountInfo from the mount process, or None."""
+        return self.__mount_info
+
+    def set_mount_info(self, v):
+        self.__mount_info = v
+        state_snapshot.publish("mount_info", v)
+
+    def mount_events(self):
+        """The last events of the mount process (mount_client.events), or
+        None."""
+        return self.__mount_events
+
+    def set_mount_events(self, v):
+        self.__mount_events = v
+
+    def sky_sim(self):
+        """The SkySimulator.status() dict while the simulator runs, or None."""
+        return self.__sky_sim
+
+    def set_sky_sim(self, v):
+        self.__sky_sim = v
+        state_snapshot.publish("sky_sim", v)

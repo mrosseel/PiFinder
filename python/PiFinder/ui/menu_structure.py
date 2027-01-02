@@ -1,12 +1,19 @@
 from typing import Any
+from PiFinder.mount_client import settings as mount_settings
+from PiFinder.mount_client.settings import MODEL_MOUNT, MODEL_OFF, MODEL_PIFINDER
 from PiFinder.obj_types import OBJ_TYPES
 from PiFinder.catalog_names import catalog_menu_items
 from PiFinder.ui.timeentry import UITimeEntry
 from PiFinder.ui.text_menu import UITextMenu
+from PiFinder.ui.number_setting import UINumberEntry
 from PiFinder.ui.object_list import UIObjectList
 from PiFinder.ui.status import UIStatus
+from PiFinder.ui.mount_status import UIMountStatus
+from PiFinder.ui.nexus_align import UINexusAlign
+from PiFinder.ui.point_model import UIPointModel
 from PiFinder.ui.console import UIConsole
 from PiFinder.ui.software import UISoftware
+from PiFinder.ui.bluetooth import UIBluetooth
 from PiFinder.ui.data_packs import UIDataPacks
 from PiFinder.ui.gpsstatus import UIGPSStatus
 from PiFinder.ui.chart import UIChart
@@ -22,7 +29,17 @@ from PiFinder.ui.obs_list import UIObsList
 from PiFinder.ui.locationentry import UILocationEntry
 from PiFinder.ui.radec_entry import UIRADecEntry
 from PiFinder.ui.telemetry_list import UITelemetryList
+from PiFinder.ui.diagnostics import UIDiagnostics
+from PiFinder.ui.wifi_connect import UIWiFiConnect
 import PiFinder.ui.callbacks as callbacks
+from PiFinder.mount_client import track_rates
+from PiFinder.mount_client import indi_drivers
+from PiFinder.mount_client.settings import (
+    ALT_RANGE,
+    AUTO_PORT,
+    MAX_ALT_OFF,
+    MIN_ALT_OFF,
+)
 
 
 # override locally the gettext marker function, i.e. the strings are not translated on load, but extracted. CHECK END OF FILE
@@ -37,6 +54,267 @@ s = _("Language: fr")
 s = _("Language: zh")
 s = s
 del s
+
+
+def _altitude_limit(name: str, option: str, off_value: int) -> dict:
+    """The menu line of an altitude limit of the mount (degrees)."""
+    return {
+        "name": name,
+        "class": UINumberEntry,
+        "config_option": option,
+        "range": ALT_RANGE,
+        "off_value": off_value,
+        "unit": "°",
+        "check_callback": callbacks.mount_altitude_fault,
+        "post_callback": callbacks.mount_settings_changed,
+    }
+
+
+# Equipment > Mount. The mount list comes from the installed INDI
+# driver files, grouped by manufacturer.
+_mount_manufacturers: dict[str, list[dict]] = {}
+for _mount_model in indi_drivers.mount_models():
+    _mount_manufacturers.setdefault(_mount_model.manufacturer, []).append(
+        {"name": _mount_model.label, "value": _mount_model.label}
+    )
+_mount_items = [
+    {
+        "name": manufacturer,
+        "class": UITextMenu,
+        "select": "single",
+        "config_option": "mount_control_model",
+        # One choice from the models of all manufacturers.
+        "group": True,
+        "post_callback": callbacks.mount_selected,
+        "items": models,
+    }
+    for manufacturer, models in _mount_manufacturers.items()
+] or [{"name": _("No INDI drivers")}]
+mount_menu = {
+    "name": _("Mount"),
+    "class": UITextMenu,
+    "select": "single",
+    # The connection screen of Object Details jumps here.
+    "label": "mount_settings",
+    "items": [
+        {
+            # How the telescope stands, for the Push-To numbers, the driver
+            # and the gotos.
+            "name": _("Mount Type"),
+            "class": UITextMenu,
+            "select": "single",
+            "label": "mount_type",
+            "config_option": mount_settings.TYPE_OPTION,
+            "unanswered_callback": callbacks.mount_type_missing,
+            "post_callback": callbacks.mount_type_selected,
+            "items": [
+                {"name": _("Alt/Az"), "value": "Alt/Az"},
+                {"name": _("Equatorial"), "value": "EQ"},
+            ],
+        },
+        {
+            # On: PiFinder drives the mount.
+            "name": _("Mount Control"),
+            "class": UITextMenu,
+            "select": "single",
+            "config_option": "mount_control",
+            "post_callback": callbacks.mount_turned_on,
+            "items": [
+                {"name": _("Off"), "value": False},
+                {"name": _("On"), "value": True},
+            ],
+        },
+        {
+            # The quick menu of the mount page jumps here (STATUS).
+            "name": _("Mount status"),
+            "class": UIMountStatus,
+            "label": "mount_status",
+        },
+        {
+            "name": _("Select mount"),
+            "class": UITextMenu,
+            "select": "single",
+            "items": _mount_items,
+        },
+        {
+            # What the direction keys and the arrows move to: the direction
+            # in the eyepiece view, or a fixed compass (N up, E left).
+            "name": _("Arrows"),
+            "class": UITextMenu,
+            "select": "single",
+            "config_option": "mount_control_arrows",
+            "items": [
+                {"name": _("Eyepiece view"), "value": "eyepiece"},
+                {"name": _("Compass"), "value": "compass"},
+            ],
+        },
+        {
+            # The step of a manual move back to 20 % of the field of view.
+            "name": _("Reset step"),
+            "callback": callbacks.mount_reset_step,
+            "acts_at_once": True,
+        },
+        {
+            # Off: the mount does not track, also after a connect, an
+            # unpark or a goto.
+            "name": _("Tracking"),
+            "class": UITextMenu,
+            "select": "single",
+            "config_option": "mount_control_tracking",
+            "post_callback": callbacks.mount_settings_changed,
+            "items": [
+                {"name": _("Off"), "value": False},
+                {"name": _("On"), "value": True},
+            ],
+        },
+        {
+            # Off: PiFinder never syncs the mount. It centres with a goto to
+            # the target plus a pointing offset from the plate solves.
+            "name": _("Mount sync"),
+            "class": UITextMenu,
+            "select": "single",
+            "config_option": "mount_control_sync",
+            "not_used_callback": callbacks.mount_sync_not_used,
+            "post_callback": callbacks.mount_settings_changed,
+            "items": [
+                {"name": _("Off"), "value": False},
+                {"name": _("On"), "value": True},
+            ],
+        },
+        {
+            # PiFinder: each goto gets a correction for the tilt and the
+            # cone error of the mount. OnStep: the mount has its own model.
+            # "Build model" measures the points of both.
+            "name": _("Point model"),
+            "class": UITextMenu,
+            "select": "single",
+            "config_option": "mount_control_pointing_model",
+            "post_callback": callbacks.mount_settings_changed,
+            "items": [
+                {"name": _("Off"), "value": MODEL_OFF},
+                {"name": "PiFinder", "value": MODEL_PIFINDER},
+                {"name": "OnStep", "value": MODEL_MOUNT},
+            ],
+        },
+        {
+            # The telescope moves around the whole sky, so the page asks
+            # first.
+            "name": _("Build model"),
+            "class": UIPointModel,
+        },
+        {
+            # Only for a Nexus DSC. The user pushes the telescope.
+            "name": _("Align Nexus"),
+            "class": UINexusAlign,
+            "label": "nexus_align",
+        },
+        {
+            # Auto: the lunar rate for the Moon, sidereal for the rest.
+            "name": _("Track Rate"),
+            "class": UITextMenu,
+            "select": "single",
+            "config_option": track_rates.OPTION,
+            "post_callback": callbacks.mount_track_rate_changed,
+            "items": [
+                {"name": _("Auto"), "value": "auto"},
+                {"name": _("Sidereal"), "value": "sidereal"},
+                {"name": _("Lunar"), "value": "lunar"},
+                {"name": _("Solar"), "value": "solar"},
+            ],
+        },
+        {
+            "name": _("Connection"),
+            "class": UITextMenu,
+            "select": "single",
+            "config_option": "mount_control_connection",
+            "post_callback": callbacks.mount_settings_changed,
+            "items": [
+                {"name": _("USB"), "value": "usb"},
+                {"name": _("WiFi"), "value": "wifi"},
+            ],
+        },
+        {
+            # Common mount access points. Other addresses: the Mount page of
+            # the web interface.
+            "name": _("WiFi Address"),
+            "class": UITextMenu,
+            "select": "single",
+            "config_option": "mount_control_address",
+            "post_callback": callbacks.mount_settings_changed,
+            "items": [
+                {"name": _("Driver default"), "value": ""},
+                {"name": "OnStep 192.168.0.1", "value": "192.168.0.1:9999"},
+                {"name": "SkyWatcher 192.168.4.1", "value": "192.168.4.1:11880"},
+                {"name": "Nexus 10.0.0.1", "value": indi_drivers.NEXUS_ADDRESS},
+            ],
+        },
+        {
+            "name": _("Port"),
+            "class": UITextMenu,
+            "select": "single",
+            "config_option": "mount_control_port",
+            "post_callback": callbacks.mount_settings_changed,
+            "items": [{"name": _("Auto"), "value": AUTO_PORT}]
+            + [
+                {"name": port, "value": port}
+                for port in (
+                    "/dev/ttyUSB0",
+                    "/dev/ttyUSB1",
+                    "/dev/ttyACM0",
+                    "/dev/ttyACM1",
+                )
+            ],
+        },
+        {
+            "name": _("Baud Rate"),
+            "class": UITextMenu,
+            "select": "single",
+            "config_option": "mount_control_baud",
+            "post_callback": callbacks.mount_settings_changed,
+            "items": [
+                {"name": str(baud), "value": baud}
+                for baud in (9600, 19200, 38400, 57600, 115200)
+            ],
+        },
+        {
+            # A new connect, for a mount that does not answer.
+            "name": _("Reconnect"),
+            "callback": callbacks.mount_reconnect,
+            "acts_at_once": True,
+        },
+        _altitude_limit(_("Min altitude"), "mount_control_min_alt", MIN_ALT_OFF),
+        _altitude_limit(_("Max altitude"), "mount_control_max_alt", MAX_ALT_OFF),
+        {
+            # PiFinder writes the minimum altitude to the limit of the mount.
+            "name": _("Set mount limit"),
+            "class": UITextMenu,
+            "select": "single",
+            "config_option": "mount_control_limit_override",
+            "post_callback": callbacks.mount_settings_changed,
+            "items": [
+                {"name": _("Off"), "value": False},
+                {"name": _("On"), "value": True},
+            ],
+        },
+        {
+            # After "On target", a goto target that drifts off centre gets
+            # a refine round.
+            "name": _("Keep centred"),
+            "class": UITextMenu,
+            "select": "single",
+            "config_option": "mount_control_recenter",
+            "post_callback": callbacks.mount_settings_changed,
+            "items": [
+                {"name": _("Off"), "value": False},
+                {"name": _("On"), "value": True},
+            ],
+        },
+    ],
+}
+# The other settings have no effect while PiFinder does not drive the mount.
+for _mount_item in mount_menu["items"][2:]:
+    _mount_item.setdefault("not_used_callback", callbacks.mount_control_is_off)
+
 
 pifinder_menu = {
     "name": "PiFinder",
@@ -68,6 +346,12 @@ pifinder_menu = {
                 {
                     "name": _("GPS Status"),
                     "class": UIGPSStatus,
+                },
+                {
+                    # TRANSLATORS: Menu entry that connects a phone to the
+                    # PiFinder: first the WiFi, then the web interface
+                    "name": _("Connect"),
+                    "class": UIWiFiConnect,
                 },
             ],
         },
@@ -749,6 +1033,7 @@ pifinder_menu = {
                 {
                     "name": _("WiFi Mode"),
                     "class": UITextMenu,
+                    "label": "wifi_mode",
                     "select": "single",
                     "value_callback": callbacks.get_wifi_mode,
                     "items": [
@@ -765,20 +1050,23 @@ pifinder_menu = {
                     ],
                 },
                 {
-                    "name": _("Mount Type"),
+                    "name": _("Bluetooth"),
                     "class": UITextMenu,
                     "select": "single",
-                    "config_option": "mount_type",
-                    "post_callback": callbacks.restart_pifinder,
+                    "label": "bluetooth",
                     "items": [
                         {
-                            "name": _("Alt/Az"),
-                            "value": "Alt/Az",
+                            "name": _("Power"),
+                            "class": UITextMenu,
+                            "select": "single",
+                            "config_option": "bluetooth",
+                            "post_callback": callbacks.apply_bluetooth_power,
+                            "items": [
+                                {"name": _("Off"), "value": "Off"},
+                                {"name": _("On"), "value": "On"},
+                            ],
                         },
-                        {
-                            "name": _("Equatorial"),
-                            "value": "EQ",
-                        },
+                        {"name": _("Devices"), "class": UIBluetooth},
                     ],
                 },
                 {
@@ -929,6 +1217,31 @@ pifinder_menu = {
                                 },
                             ],
                         },
+                        {
+                            # A GoTo from SkySafari or Stellarium shows the catalog
+                            # object at its position (telescope_server/goto_target.py).
+                            "name": _("GoTo Names"),
+                            "class": UITextMenu,
+                            "select": "single",
+                            "config_option": "goto_name_lookup",
+                            "items": [
+                                {"name": _("Off"), "value": False},
+                                {"name": _("On"), "value": True},
+                            ],
+                        },
+                        {
+                            # The mount INDI server (port 7625) on the network, for
+                            # KStars/Ekos (mount_client/network.py).
+                            "name": _("Mount Network"),
+                            "class": UITextMenu,
+                            "select": "single",
+                            "config_option": "mount_network",
+                            "post_callback": callbacks.mount_network_changed,
+                            "items": [
+                                {"name": _("Off"), "value": False},
+                                {"name": _("On"), "value": True},
+                            ],
+                        },
                     ],
                 },
                 {
@@ -970,7 +1283,13 @@ pifinder_menu = {
             "select": "single",
             "items": [
                 {"name": _("Status"), "class": UIStatus},
-                {"name": _("Equipment"), "class": UIEquipment, "label": "equipment"},
+                {
+                    "name": _("Equipment"),
+                    "class": UIEquipment,
+                    "label": "equipment",
+                    # The Equipment screen opens these menus by their labels.
+                    "items": [mount_menu],
+                },
                 {
                     "name": _("Place & Time"),
                     "class": UITextMenu,
@@ -1021,6 +1340,39 @@ pifinder_menu = {
                 {"name": _("Console"), "class": UIConsole},
                 {"name": _("Software Upd"), "class": UISoftware},
                 {"name": _("Data packs"), "class": UIDataPacks, "label": "data_packs"},
+                {"name": _("Backup"), "callback": callbacks.backup_to_share},
+                {
+                    "name": _("Diagnostics"),
+                    "class": UITextMenu,
+                    "select": "single",
+                    "label": "diagnostics_menu",
+                    "items": [
+                        {
+                            "name": _("Report"),
+                            "class": UIDiagnostics,
+                            "label": "diagnostics",
+                        },
+                        {
+                            "name": _("Debug Log"),
+                            "class": UITextMenu,
+                            "select": "single",
+                            "label": "debug_logging",
+                            "value_callback": callbacks.get_debug_logging,
+                            "items": [
+                                {
+                                    "name": _("On"),
+                                    "value": "on",
+                                    "callback": callbacks.debug_logging_on,
+                                },
+                                {
+                                    "name": _("Off"),
+                                    "value": "off",
+                                    "callback": callbacks.debug_logging_off,
+                                },
+                            ],
+                        },
+                    ],
+                },
                 {
                     "name": _("Test Mode"),
                     "callback": callbacks.activate_debug,
@@ -1060,6 +1412,41 @@ pifinder_menu = {
                                     "items": [
                                         {"name": _("Off"), "value": False},
                                         {"name": _("On"), "value": True},
+                                    ],
+                                },
+                                {
+                                    # Solve on the whole sensor or on the
+                                    # square crop. For comparing the two on
+                                    # a device; see docs/adr/0052.
+                                    "name": _("Full Frame"),
+                                    "class": UITextMenu,
+                                    "select": "single",
+                                    "config_option": "solver_full_frame",
+                                    "post_callback": callbacks.apply_solver_full_frame,
+                                    "items": [
+                                        {"name": _("Off"), "value": False},
+                                        {"name": _("On"), "value": True},
+                                    ],
+                                },
+                                {
+                                    # The values are in solver_choice.py.
+                                    "name": _("Solver"),
+                                    "class": UITextMenu,
+                                    "select": "single",
+                                    "config_option": "solver_choice",
+                                    "post_callback": callbacks.apply_solver_choice,
+                                    "items": [
+                                        {"name": "Cedar", "value": "cedar"},
+                                        {"name": "Cedar .005", "value": "cedar_005"},
+                                        {
+                                            "name": "Cedar .005 S5",
+                                            "value": "cedar_005_s5",
+                                        },
+                                        {"name": "Tetra3rs", "value": "tetra3rs"},
+                                        {
+                                            "name": "Tetra3rs Hint",
+                                            "value": "tetra3rs_hint",
+                                        },
                                     ],
                                 },
                                 {
@@ -1106,6 +1493,10 @@ pifinder_menu = {
                                                 {
                                                     "name": _("Images"),
                                                     "value": "images",
+                                                },
+                                                {
+                                                    "name": _("Full Frame"),
+                                                    "value": "images_full",
                                                 },
                                             ],
                                         },

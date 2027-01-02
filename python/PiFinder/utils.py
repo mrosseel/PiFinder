@@ -2,12 +2,15 @@ import os
 import errno
 import fcntl
 import socket
+import tempfile
 import time
 import logging
 import json
 from pathlib import Path
 from typing import Optional
 import importlib
+
+from PiFinder.clock import optional_unix_time
 
 logger = logging.getLogger("Utils")
 
@@ -193,6 +196,11 @@ logconf_dir = pifinder_dir / "python"
 user_logconf_dir = data_dir / "log_configs"
 _active_logconf_file = data_dir / "log_config"
 DEFAULT_LOGCONF = "logconf_default.json"
+DEBUG_LOGCONF = "logconf_debug.json"
+# The debug logging switch. /run is a RAM disk, so the switch is off again at
+# the next boot. Without /run/pifinder (a development machine), the temp
+# folder has the same effect.
+run_dir = Path("/run/pifinder")
 
 
 def is_logconf_name(name: str) -> bool:
@@ -231,6 +239,34 @@ def active_logconf_name() -> str:
 def active_logconf_path() -> Path:
     """Absolute path to the active logging-config file."""
     return find_logconf(active_logconf_name()) or logconf_dir / DEFAULT_LOGCONF
+
+
+def debug_logging_file() -> Path:
+    if run_dir.is_dir():
+        return run_dir / "pifinder-debug-logging"
+    xdg = os.environ.get("XDG_RUNTIME_DIR")
+    fallback = Path(xdg) if xdg and Path(xdg).is_dir() else Path(tempfile.gettempdir())
+    return fallback / f"pifinder-debug-logging-{os.getuid()}"
+
+
+def debug_logging_on() -> bool:
+    return debug_logging_file().exists()
+
+
+def set_debug_logging(on: bool) -> None:
+    """Debug logging for all processes until the next boot."""
+    path = debug_logging_file()
+    if on:
+        path.touch()
+    else:
+        path.unlink(missing_ok=True)
+
+
+def effective_logconf_path() -> Path:
+    """The logging config that the processes use: debug while the switch is on."""
+    if debug_logging_on():
+        return logconf_dir / DEBUG_LOGCONF
+    return active_logconf_path()
 
 
 def available_logconfs() -> list:
@@ -379,9 +415,9 @@ def serialize_solution(solution) -> str:
         },
         "imu_quat": imu_anchor.components.tolist() if imu_anchor else None,
         "solve_source": solution.solve_source.value if solution.solve_source else None,
-        "estimate_time": solution.estimate_time,
-        "last_solve_attempt": solution.last_solve_attempt,
-        "last_solve_success": solution.last_solve_success,
+        "estimate_time": optional_unix_time(solution.estimate_time),
+        "last_solve_attempt": optional_unix_time(solution.last_solve_attempt),
+        "last_solve_success": optional_unix_time(solution.last_solve_success),
         "constellation": solution.constellation,
         "Matches": solution.diagnostics.Matches,
         "RMSE": solution.diagnostics.RMSE,
@@ -469,10 +505,10 @@ class Timer:
         self.logger = logging.getLogger("Utils.Timer")
 
     def __enter__(self):
-        self.start_time = time.time()
+        self.start_time = time.monotonic()
 
     def __exit__(self, exc_type, exc_value, traceback):
-        end_time = time.time()
+        end_time = time.monotonic()
         elapsed_time = end_time - self.start_time
         self.logger.debug("%s: %.6f seconds", self.name, elapsed_time)
 

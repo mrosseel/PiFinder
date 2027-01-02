@@ -176,7 +176,6 @@ class UIObjectList(UITextMenu):
 
         super().__init__(*args, **kwargs)
         self.screen_direction = self.config_object.get_option("screen_direction")
-        self.mount_type = self.config_object.get_option("mount_type")
 
         self._menu_items: ObjectSequence = ObjectSequence()
         self._menu_items_sorted: ObjectSequence = ObjectSequence()
@@ -261,6 +260,11 @@ class UIObjectList(UITextMenu):
         # Force update because this is the first time and we
         # need to get the object list always
         self.refresh_object_list(force_update=True)
+
+    @property
+    def mount_type(self) -> str:
+        """The Mount Type setting, which can change while this list is open."""
+        return self.config_object.get_option("mount_type")
 
     def _init_display_mode(self) -> None:
         """
@@ -708,6 +712,16 @@ class UIObjectList(UITextMenu):
         else:
             self.refresh_object_list()
 
+    def _second_text(self, obj: CompositeObject, pointing) -> str:
+        """The text beside the name of an object, for the display mode."""
+        if self.current_mode == DisplayModes.LOCATE:
+            return self.create_locate_text(obj, pointing)
+        if self.current_mode == DisplayModes.NAME:
+            return self.create_name_text(obj)
+        if self.current_mode == DisplayModes.INFO:
+            return self.create_info_text(obj)
+        return ""
+
     def update(self, force: bool = False) -> None:
         self.clear_screen()
 
@@ -831,13 +845,7 @@ class UIObjectList(UITextMenu):
                 is_focus = line_number == half
 
                 item_name = self.create_shortname_text(_menu_item)
-                item_text = ""
-                if self.current_mode == DisplayModes.LOCATE:
-                    item_text = self.create_locate_text(_menu_item, pointing)
-                elif self.current_mode == DisplayModes.NAME:
-                    item_text = self.create_name_text(_menu_item)
-                elif self.current_mode == DisplayModes.INFO:
-                    item_text = self.create_info_text(_menu_item)
+                item_text = self._second_text(_menu_item, pointing)
 
                 # figure out line position / color / font
                 line_font, line_color, line_pos = self.get_line_font_color_pos(
@@ -908,6 +916,17 @@ class UIObjectList(UITextMenu):
 
             line_number += 1
 
+        def preview_text(index: int) -> str:
+            obj = self._menu_items_sorted[index]
+            name = self.create_shortname_text(obj)
+            return f"{name} {self._second_text(obj, pointing)}"
+
+        self.draw_end_hint(
+            self._current_item_index,
+            len(self._menu_items_sorted),
+            layout,
+            preview_text,
+        )
         if self.jump_input_display:
             self.message(
                 str(self.jump_to_number),

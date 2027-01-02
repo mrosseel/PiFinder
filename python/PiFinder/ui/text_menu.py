@@ -8,8 +8,8 @@ This module contains all the UI Module classes
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Optional, Union
 from PiFinder.ui import menu_marks
-from PiFinder.ui.base import UIModule
 from PiFinder.ui.layout import carousel_layout
+from PiFinder.ui.list_wrap import ListWrap
 from PiFinder.ui.ui_utils import draw_text_cached
 from PiFinder.ui.marking_menus import MarkingMenuOption, MarkingMenu
 
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
         return a
 
 
-class UITextMenu(UIModule):
+class UITextMenu(ListWrap):
     """
     General module for displaying a scrolling
     text list
@@ -93,6 +93,8 @@ class UITextMenu(UIModule):
                 for i, _item in enumerate(self.item_definition["items"]):
                     if _item.get("value") == self._selected_values[0]:
                         self._current_item_index = i
+                if menu_marks.is_unanswered(self.item_definition, self):
+                    self._selected_values = []
 
     def active(self):
         super().active()
@@ -155,6 +157,10 @@ class UITextMenu(UIModule):
                     fill=color,
                     width=max(1, half // 3),
                 )
+        elif mark.kind is menu_marks.Kind.NOT_USED:
+            self.draw.line(
+                (left, middle, right, middle), fill=color, width=max(1, half // 3)
+            )
         else:
             # Two triangles: up and down.
             centre = left + half
@@ -173,6 +179,16 @@ class UITextMenu(UIModule):
         left = carousel_layout(self.display_class).text_x
         room = self.display_class.resX - 2 - self._mark_width(mark) - 3
         return left + font.font.getlength(text) <= room
+
+    def _mark_beside(self, text: str, mark: menu_marks.Mark) -> menu_marks.Mark:
+        """The mark, or the select icon for a value that does not fit beside
+        the text. The smallest font decides, so that a line has the same mark
+        with and without the focus."""
+        if mark.kind is menu_marks.Kind.VALUE and not (
+            menu_marks.is_short(mark) and self._fits(text, self.fonts.base, mark)
+        ):
+            return menu_marks.SELECT
+        return mark
 
     def _font_beside(self, text: str, row, mark: menu_marks.Mark):
         """The font of the row, or a smaller one when the text would run into
@@ -203,24 +219,14 @@ class UITextMenu(UIModule):
             # figure out line text
             item_text = str(self._menu_items[i])
 
-            # Check if this item has a name_suffix_callback for dynamic display
             item_def = self.get_item(item_text)
-            suffix = ""
-            if item_def and item_def.get("name_suffix_callback"):
-                try:
-                    suffix = item_def["name_suffix_callback"](self)
-                except Exception:
-                    suffix = ""
-
-            # I18N: translate item for display, add suffix
-            text = _(item_text) + suffix
+            text = self._line_text(i)
             mark = self._mark(item_def)
+            if mark == menu_marks.NOT_USED:
+                row = replace(row, brightness=row.brightness // 2)
             font = row.font
             if mark is not None:
-                if mark.kind is menu_marks.Kind.VALUE and (
-                    not menu_marks.is_short(mark) or not self._fits(text, font, mark)
-                ):
-                    mark = menu_marks.SELECT
+                mark = self._mark_beside(text, mark)
                 font = self._font_beside(text, row, mark)
             self._draw_item_text(
                 (layout.text_x, row.y + (row.font.height - font.height) // 2),
@@ -242,7 +248,26 @@ class UITextMenu(UIModule):
                     self.colors.get(row.brightness),
                 )
 
+        self.draw_end_hint(
+            self._current_item_index,
+            self.get_nr_of_menu_items(),
+            layout,
+            self._line_text,
+        )
         return self.screen_update()
+
+    def _line_text(self, index: int) -> str:
+        """The translated text of a line, with its suffix."""
+        item_text = str(self._menu_items[index])
+        # Check if this item has a name_suffix_callback for dynamic display
+        item_def = self.get_item(item_text)
+        suffix = ""
+        if item_def and item_def.get("name_suffix_callback"):
+            try:
+                suffix = item_def["name_suffix_callback"](self)
+            except Exception:
+                suffix = ""
+        return _(item_text) + suffix
 
     def _draw_item_text(self, pos, text: str, row, is_focus: bool) -> None:
         """Draw one item's text on its carousel row.
@@ -291,6 +316,10 @@ class UITextMenu(UIModule):
         """
         selected_item = self._menu_items[self._current_item_index]
         selected_item_definition = self.get_item(selected_item)
+
+        if reason := menu_marks.not_used_reason(selected_item_definition, self):
+            self.message(reason, 2)
+            return
 
         # Is there a callback?
         if selected_item_definition is not None and selected_item_definition.get(
@@ -388,11 +417,16 @@ class UITextMenu(UIModule):
             # as an argument, so call it with self here
             return self.item_definition["post_callback"](self)
 
+    def _step(self, direction: int) -> None:
+        self._current_item_index = self.step_index(
+            self._current_item_index, direction, self.get_nr_of_menu_items()
+        )
+
     def key_up(self):
-        self.menu_scroll(-1)
+        self._step(-1)
 
     def key_down(self):
-        self.menu_scroll(1)
+        self._step(1)
 
     def key_power(self):
         """

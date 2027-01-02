@@ -47,11 +47,15 @@ The general scrolling-list module (`ui/text_menu.py`). The root menu and every s
 _Avoid_: list module, text list.
 
 **Menu mark**:
-The sign at the right of a menu item (`ui/menu_marks.py`): a checkbox for an on/off setting or a direct switch (`checked_callback`), the short value of a setting (at most three characters, from `SHORT_VALUES`), the select icon when the value is not known, too long or does not fit, and a flash for an item with `acts_at_once`. An item that opens a menu or a screen has none. A new setting value with more than three characters needs an entry in `SHORT_VALUES`, or the item shows the select icon.
+The sign at the right of a menu item (`ui/menu_marks.py`): a checkbox for an on/off setting or a direct switch (`checked_callback`), the short value of a setting (at most three characters, from `SHORT_VALUES`), the select icon when the value is not known, too long or does not fit beside the name in the base font, a flash for an item with `acts_at_once`, and a dash on a darker line for a setting without effect now (`not_used_callback` gives the reason, which **RIGHT** shows). An item that opens a menu or a screen has none. The mark is the same with and without the focus: the name of the focus item gets a smaller font when necessary. A new setting value with more than three characters needs an entry in `SHORT_VALUES`, or the item shows the select icon.
 
 **Carousel**:
 The centre-magnified scrolling list a `UITextMenu` draws: the focus line (the selected item) sits at the vertical centre in the large font at full brightness, and neighbouring rows shrink and dim with distance (a "fisheye" falloff). `UIObjectList` uses a uniform-row variant (every row in the base font, the focus row in bold). Row geometry — count, positions, fonts, the focus selection box — is computed by `ui/layout.py` (`carousel_layout` / `list_layout`) from the display instance's `resolution`, `titlebar_height`, font metrics and the `menu_visible_items` knob, so the same code lays out on the 128 and 176 panels.
 _Avoid_: fisheye menu (in code/glossary — describe it as the carousel), spinner, wheel.
+
+**End hint**:
+What a list shows for two seconds after a press at its first or last line (`ui/list_wrap.py`): a divider with "End of list" or "Start of list" in the free space beside the selected line, then the first two lines of the other end. A second press while it shows goes to the other end. A held arrow only stops. `UIObjectDetails` has no list on the screen, so it shows a message with the same meaning.
+_Avoid_: wrap popup.
 
 **display_class**:
 The constructor argument carrying a `DisplayBase` **instance** (not a class, despite the name) — the source of `device`, `colors`, `fonts`, and `resolution`. `DisplayHeadless` is the no-hardware variant.
@@ -68,7 +72,7 @@ _Avoid_: gated menu item, hard block, disabled screen (the menu never refuses to
 ### Navigation
 
 **MenuManager**:
-The single object (`ui/menu_manager.py`) that owns the navigation stack, dispatches keys to the active module, runs the render loop, and serialises UI state for the API. Constructed once in `main.py`.
+The single object (`ui/menu_manager.py`) that owns the navigation stack, dispatches keys to the active module, runs the render loop, and serialises UI state for the API. Constructed once in `main()` of `main.py`; the event loop (`PiFinder.app.app.App`) calls it each pass.
 _Avoid_: navigator, router, controller.
 
 **Stack** (the navigation stack):

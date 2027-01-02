@@ -55,7 +55,7 @@ that it draws into.
 `MenuManager.update()` asks the active module to redraw, then pushes the
 resulting image both to the physical display and onto `shared_state` so
 the web/API layer can mirror it. The whole UI runs in the **main
-process** (see `main.py`); other processes interact with it only through
+process** (`main.py` and the `PiFinder.app` package, ADR 0059); other processes interact with it only through
 `shared_state` and the `command_queues`.
 
 ---
@@ -82,6 +82,7 @@ keys observed across the whole tree (counts from a grep over
 | `pre_callback` / `post_callback` | callable | Run before `add_to_stack` / after a selection commits — `text_menu.py:193`, `:268`. |
 | `value_callback` | callable | Computes the initially-selected value(s) for the list — `text_menu.py:43`. |
 | `name_suffix_callback` | callable | Computes a dynamic suffix appended to an item's display name each redraw — `text_menu.py:120`. |
+| `not_used_callback` | callable | Gives the reason why a setting has no effect now, or `""`. The line then has a dash, and **RIGHT** shows the reason. |
 | `custom_callback` | callable | Used by entry screens (date/time/location/radec) — read in those constructors. |
 | `start_index` | `int` | Initial cursor position for a `UITextMenu` — `text_menu.py:28`. |
 | `stateful` | `bool` | If true, the instantiated module is cached on the item dict as `item["state"]` and reused next time — `menu_manager.py:211`. |
@@ -226,7 +227,8 @@ ultimately reflects.
 ## 4. `MenuManager`
 
 `MenuManager` (`PiFinder/ui/menu_manager.py:107`) is constructed once in
-`main.py:524` and owns the live UI.
+`main()` of `main.py` and owns the live UI. The event loop
+(`PiFinder.app.app.App`) calls `MenuManager.update()` each pass.
 
 ### 4.1 The stack model
 
@@ -268,7 +270,8 @@ recent object's detail screen (`menu_manager.py:396`).
 direction keys: if help mode is on it exits help and swallows the press,
 if a marking menu is open it closes it and swallows the press, otherwise
 it forwards to `stack[-1].key_power()`. The power keycode (`POWER_BTN`)
-arrives in `main.py`'s dispatch in the same `keycode > 99` band as the
+arrives in the key dispatch (`KeyDispatcher` in
+`PiFinder/app/handlers/keys.py`) in the same `keycode > 99` band as the
 `ALT_*`/`LNG_*` codes.
 
 ### 4.3 The render loop
@@ -366,6 +369,24 @@ The help of a screen is text, drawn when the user opens it (ADR 0051).
 
 ---
 
+### 6.2 Key hints
+
+A key hint is a short text on a screen that says what a key does. New
+screens follow these rules:
+
+- The hint is on the bottom line, in the base font (`self.fonts.base`).
+- The key is a character of the font, not a drawn shape: `_SQUARE_`,
+  `_RIGHT_ARROW`, `_PLUSMINUS_` and the others in `UIModule`.
+- **An action on this screen**: the key first, at the left. Example:
+  `{icon} START ALIGN` on the Align screen.
+- **RIGHT opens another screen**: the name of that screen first, then the
+  arrow at the right edge. Examples: the object name on the Chart, and
+  `Web Login` on the Connect screen.
+- An arrow at the left of a line marks the selected line. It is not a hint.
+- Show a hint only when the key does something useful now.
+- A QR code needs the full height. Its hints go to the right of the code
+  (`UIValueScreen._draw_legend`), or only an arrow when there is no space.
+
 ## 7. The dynamic equipment menu
 
 `dyn_menu_equipment(cfg)` (`menu_manager.py:60`) is called once in the
@@ -408,8 +429,8 @@ hardware, or network dependency at construct or update time — are:
 
 The entry screens — `UIDateEntry` (`dateentry.py:14`), `UITimeEntry`
 (`timeentry.py:16`), `UILocationEntry` (`locationentry.py:21`),
-`UIRADecEntry` (`radec_entry.py:590`), `UINumericEntry`
-(`numeric_entry.py`) — read optional `callback`/`custom_callback`/
+`UIRADecEntry` (`radec_entry.py:590`), `UINumberEntry`
+(`number_setting.py`) — read optional `callback`/`custom_callback`/
 coordinate keys from `item_definition` and otherwise need only the base
 dependencies plus `shared_state` for the current date/time/location.
 
@@ -471,7 +492,7 @@ shared_state.set_ui_state(UIState())   # required — base.py:134 reads ui_state
 ```
 
 In the real app these are wrapped in a `multiprocessing.BaseManager`
-proxy (`StateManager` in `main.py:133`–`:138`) **only so the object can
+proxy (`StateManager` in `PiFinder/app/startup.py`) **only so the object can
 be shared across the camera/solver/GPS/web processes**. For an in-process
 test harness that proxy is unnecessary — a direct `SharedStateObj()` is
 both sufficient and faster. The one mandatory step is installing a
@@ -490,7 +511,8 @@ code paths stay inert without a GPS lock and datetime (`altaz_ready()` is
 ### 9.3 `camera_image` — cheap PIL image (must be real for SQM/preview)
 
 In the app this is a manager-shared `Image.new("RGB",(512,512))`
-(`main.py:430`). For tests, a plain `PIL.Image.new("RGB",(512,512))` is
+(`shared_image` in `main()` of `main.py`, made just before the camera
+process starts). For tests, a plain `PIL.Image.new("RGB",(512,512))` is
 fine. It may be `None` for most modules, but `UISQM` and `UIPreview`
 call `self.camera_image.copy()` in `update()`, so pass a real image if
 exercising those.
@@ -499,7 +521,8 @@ exercising those.
 
 A `dict` mapping `"camera" | "console" | "ui_queue" | "align_command" |
 "align_response" | "gps"` to `queue.Queue` (or
-`multiprocessing.Queue`) objects (`main.py:330`). For tests, plain
+`multiprocessing.Queue`) objects (`Queues.command_queues()` in
+`PiFinder/app/queues.py`). For tests, plain
 `queue.Queue()` instances work — nothing reads them back unless you also
 run the consumer processes, but several modules `.put()` onto them in
 `active()`/key handlers, so the keys must exist or you get a `KeyError`.
@@ -515,15 +538,15 @@ required for `equipment.*` and `filter.*` reads and for
 
 Two options:
 
-- **Empty:** `Catalogs([])` (as `main.py:363` does for the boot console)
+- **Empty:** `Catalogs([])` (as `main()` of `main.py` does for the boot console)
   — fine for modules that don't read catalog content (most menus, entry
   screens, chart, status). Note `UITextMenu`/object screens will show
   nothing.
 - **Real:** `CatalogBuilder().build(shared_state, ui_queue)`
-  (`main.py:514`; see the Catalog deep-dive). This reads the bundled
+  (`main()` of `main.py`; see the Catalog deep-dive). This reads the bundled
   `astro_data/pifinder_objects.db` (tracked) and is needed by
   `UIObjectList`/`UIObjectDetails`/`UITextEntry` search. It also wants a
-  `CatalogFilter` installed (`main.py:517`) for filtering to work.
+  `CatalogFilter` installed (as `main()` of `main.py` does) for filtering to work.
 
 ### 9.7 `item_definition` — the menu-item dict
 

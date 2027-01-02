@@ -146,9 +146,9 @@ def equipment() -> List[Page]:
         ),
         TextPage(
             _(
-                "Select your telescope and eyepiece to calculate magnification "
-                "and field of view. This affects object visibility and "
-                "targeting accuracy."
+                "Telescope and Eyepiece give the magnification and the field of "
+                "view. Mount tells how the telescope stands, and if the "
+                "PiFinder drives the mount."
             )
         ),
     ]
@@ -210,6 +210,41 @@ def menu() -> List[Page]:
             _("Hold {square} for the Quick Menu. Hold {left} to go to the top menu.")
         ),
         TextPage(_("Thank you for using a PiFinder"), icon="heart", center=True),
+    ]
+
+
+def mount() -> List[Page]:
+    return [
+        KeyPage(
+            _("MOUNT HELP"),
+            (
+                Key("0", _("Stop")),
+                Key("1", _("Next/Prev")),
+                Key("5", _("GoTo")),
+                Key("7", _("Park/Track")),
+                Key("3", _("Step -")),
+                Key("9", _("Step +")),
+            ),
+        ),
+        TextPage(
+            _paragraphs(
+                _("Hold 1 for the previous object. Hold 7 to turn tracking on or off."),
+                # TRANSLATORS: keep {square}. It shows a key icon.
+                _("{square} confirms a park or a GoTo."),
+                _(
+                    "2, 4, 6, 8 and the arrows move the mount one step. Hold an "
+                    "arrow to keep it moving. The step sets its speed."
+                ),
+            )
+        ),
+        TextPage(
+            # TRANSLATORS: keep {square}. It shows a key icon. SYNC, STATUS,
+            # SETUP and HELP are the Quick Menu labels: use their translations.
+            _(
+                "Hold {square} for the Quick Menu. SYNC: sync to the last solve. "
+                "STATUS: mount status. SETUP: mount settings. HELP: this help."
+            )
+        ),
     ]
 
 
@@ -278,13 +313,30 @@ def polar_align() -> List[Page]:
                 Key("square", _("Next")),
                 Key("minus", _("Cancel")),
                 Key("0", _("Solve Now")),
+                Key("5", _("GoTo/Turn")),
             ),
         ),
         TextPage(
             _paragraphs(
                 _(
-                    "Aligns an equatorial platform. Rotate the platform and take "
-                    "two or three solves."
+                    "Aligns the polar axis of an equatorial platform or mount. "
+                    "The first screen shows the mode."
+                ),
+                _("PLATFORM PA: rotate the platform and take two or three solves."),
+                # TRANSLATORS: keep {square}. It shows a key icon. MOUNT PA is
+                # the title of the first screen: use its translation.
+                _(
+                    "MOUNT PA needs mount control on and an equatorial mount. "
+                    "5 sends the mount to a good start. "
+                    "Press {square} for the first solve. The mount turns its RA "
+                    "axis and takes two more solves."
+                ),
+                # TRANSLATORS: keep {square} and {minus}. They show key icons.
+                # TURNING RA is a screen title: use its translation.
+                _(
+                    "Keep clear of the telescope while TURNING RA shows. "
+                    "{minus} stops the turn. {square} turns the rest, or "
+                    "captures there after 11° or more. 5 turns the rest."
                 ),
                 _("Then turn the alt and az knobs until the arrows show 0."),
                 # TRANSLATORS: keep {square}. It shows a key icon.
@@ -361,19 +413,128 @@ def sqm_calibration() -> List[Page]:
     ]
 
 
+def wifi_connect() -> List[Page]:
+    return [
+        KeyPage(
+            _("CONNECT"),
+            (
+                Key("square", _("QR / Text")),
+                Key("right", _("Web Login")),
+                Key("left", _("Back")),
+            ),
+        ),
+        TextPage(
+            _paragraphs(
+                _(
+                    "Point the camera of your phone at the QR code to join the "
+                    "WiFi of the PiFinder. Or use the name and the password."
+                ),
+                # TRANSLATORS: keep {right}. It shows a key icon.
+                _("Then press {right} to open the web interface on your phone."),
+                # TRANSLATORS: keep {square}. It shows a key icon.
+                _(
+                    "Hold {square} for the Quick Menu. Mode changes between "
+                    "Access Point and Client."
+                ),
+            )
+        ),
+    ]
+
+
+def web_login() -> List[Page]:
+    return [
+        KeyPage(
+            _("WEB LOGIN"),
+            (
+                Key("square", _("QR / Text")),
+                Key("left", _("Back")),
+            ),
+        ),
+        TextPage(
+            _paragraphs(
+                _(
+                    "Point the camera of your phone at the QR code. It opens the "
+                    "web interface, and logs you in. Your phone must be on the "
+                    "same WiFi."
+                ),
+                _(
+                    "The code in the QR code works for a few minutes only. It is "
+                    "not your password."
+                ),
+                # TRANSLATORS: keep {square}. It shows a key icon.
+                _(
+                    "Press {square} for the address and the password. You can "
+                    "change the password on the Tools page of the web interface. "
+                    "It is also the password for SSH."
+                ),
+            )
+        ),
+    ]
+
+
+def diagnostics() -> List[Page]:
+    return [
+        KeyPage(
+            _("DIAGNOSTICS"),
+            (
+                Key("square", _("Text / photo / video")),
+                Key("updown", _("Scroll")),
+                Key("right", _("Next page")),
+                Key("left", _("Back")),
+            ),
+        ),
+        TextPage(
+            _paragraphs(
+                _(
+                    "This report helps the PiFinder team find a fault. It has "
+                    "the version, the state of the parts and the last errors."
+                ),
+                # TRANSLATORS: keep {square} and {right}. They show key icons.
+                _(
+                    "Press {square} for QR codes. Take a photo of each page, "
+                    "from about 20 cm. Press {right} for the next page."
+                ),
+                # TRANSLATORS: keep {square}. It shows a key icon.
+                _(
+                    "Press {square} again for the QR video. It has more of the "
+                    "log. Film the screen from about 15 cm for 10 seconds, until "
+                    "the bar under the code is full again."
+                ),
+                _(
+                    "Send the photos or the video by email or on Discord. Send "
+                    "the original files: some chat apps make them smaller, and "
+                    "the codes then cannot be read."
+                ),
+                _(
+                    "The report has no passwords, but the logs can contain your "
+                    "location and network names."
+                ),
+                _(
+                    "With a network, the Tools page of the web interface has a "
+                    "file with more data."
+                ),
+            )
+        ),
+    ]
+
+
 HELP: Dict[str, Callable[[], List[Page]]] = {
     "align": align,
     "align_daytime": align_daytime,
     "camera": camera,
     "chart": chart,
+    "diagnostics": diagnostics,
     "equipment": equipment,
     "gpsstatus": gpsstatus,
     "log": log,
     "menu": menu,
+    "mount": mount,
     "object_details": object_details,
     "object_list": object_list,
     "polar_align": polar_align,
     "search": search,
     "sqm": sqm,
     "sqm_calibration": sqm_calibration,
+    "web_login": web_login,
+    "wifi_connect": wifi_connect,
 }

@@ -2,6 +2,7 @@
 order of the first startup steps."""
 
 import queue
+from types import SimpleNamespace
 
 import pytest
 
@@ -44,7 +45,10 @@ def test_the_data_folders_exist_before_the_log_sink_starts(monkeypatch):
 
     monkeypatch.setattr(main_module, "get_display", get_display)
     with pytest.raises(StopStartup):
-        main_module.main(FakeLogHelper(events))  # type: ignore[arg-type]
+        main_module.main(
+            FakeLogHelper(events),  # type: ignore[arg-type]
+            SimpleNamespace(display_hardware="headless"),  # type: ignore[arg-type]
+        )
     assert events == ["dirs", "log sink start", "display"]
 
 
@@ -72,6 +76,7 @@ def test_a_missing_log_configuration_stops_with_a_clear_message(
     # Each process reads the log configuration, so PiFinder cannot run
     # without it.
     missing = tmp_path / "logconf_default.json"
+    monkeypatch.setattr(main_module.utils, "run_dir", tmp_path)
     monkeypatch.setattr(main_module.utils, "active_logconf_path", lambda: missing)
     with pytest.raises(SystemExit) as stop:
         main_module.make_log_helper(console_only)

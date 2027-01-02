@@ -4,8 +4,14 @@
 - A setting with a list of values shows its value, at most MAX_CHARS
   characters. It has the select icon when the value is not known, has no
   short form, or does not fit beside the name.
+- A setting with a number shows the number, or Off (``off_value``).
 - A line that acts at once (``acts_at_once`` in the menu) has a flash.
-- A line that opens a menu or a page has no mark.
+- A setting without effect now (``not_used_callback`` gives the reason) has a
+  dash, and its line is darker.
+- A setting that waits for the answer of the user (``unanswered_callback``) has
+  the select icon, and its menu has no check mark.
+- A line that opens a menu or a page has no mark. A ``group`` is a menu with
+  a part of the values of one setting, so it has no mark too.
 """
 
 from enum import Enum
@@ -82,6 +88,22 @@ SHORT_VALUES = {
     "4 GB": "4G",
     "8 GB": "8G",
     "Unlimited": N_("Unl"),
+    "Eyepiece view": N_("Eye"),
+    "Compass": N_("Cmp"),
+    "PiFinder": "PiF",
+    "OnStep": "OnS",
+    "Sidereal": N_("Sid"),
+    "Lunar": N_("Lun"),
+    "Solar": N_("Sol"),
+    "WiFi": "WiF",
+    "Driver default": N_("Def"),
+    "OnStep 192.168.0.1": "OnS",
+    "SkyWatcher 192.168.4.1": "SkW",
+    "Nexus 10.0.0.1": "Nex",
+    "/dev/ttyUSB0": "U0",
+    "/dev/ttyUSB1": "U1",
+    "/dev/ttyACM0": "A0",
+    "/dev/ttyACM1": "A1",
     "SD card": "SD",
     "Server": N_("Srv"),
     "Both": N_("Bth"),
@@ -93,6 +115,7 @@ class Kind(Enum):
     VALUE = "value"
     SELECT = "select"
     ACTION = "action"
+    NOT_USED = "not used"
 
 
 class Mark(NamedTuple):
@@ -104,6 +127,7 @@ class Mark(NamedTuple):
 
 
 SELECT = Mark(Kind.SELECT)
+NOT_USED = Mark(Kind.NOT_USED)
 
 
 def shown_text(mark: Mark) -> str:
@@ -156,6 +180,24 @@ def _value_mark(item: dict, value: Any) -> Mark:
     return Mark(Kind.VALUE, text) if len(text) <= MAX_CHARS else SELECT
 
 
+def _number_text(item: dict, value: Any) -> str:
+    if value is None or value == item["off_value"]:
+        return N_("Off")
+    return f"{value}{item['unit']}"
+
+
+def not_used_reason(item: Optional[dict], menu) -> str:
+    """The message that tells why a line has no effect now, or ""."""
+    callback = item.get("not_used_callback") if item else None
+    return callback(menu) if callback else ""
+
+
+def is_unanswered(item: dict, menu) -> bool:
+    """True when the user must still select the value of a setting."""
+    callback = item.get("unanswered_callback")
+    return bool(callback and callback(menu))
+
+
 def has_live_value(item: dict) -> bool:
     """True when only the value_callback of the setting knows its value. It
     can be slow, so a menu calls it once when it opens."""
@@ -165,13 +207,21 @@ def has_live_value(item: dict) -> bool:
 def mark_of(item: dict, menu, live_value: Any = None) -> Optional[Mark]:
     """The mark of a line of ``menu`` (a UITextMenu), or None. ``live_value``
     is the result of the value_callback of the setting."""
+    if not_used_reason(item, menu):
+        return NOT_USED
+    if is_unanswered(item, menu):
+        return SELECT
     if checked := item.get("checked_callback"):
         return Mark(Kind.CHECKBOX, checked=bool(checked(menu)))
     if item.get("acts_at_once"):
         return Mark(Kind.ACTION)
-    if not item.get("items"):
-        return None
     option = item.get("config_option")
+    if "off_value" in item:
+        return Mark(
+            Kind.VALUE, _number_text(item, menu.config_object.get_option(option))
+        )
+    if not item.get("items") or item.get("group"):
+        return None
     if option is None:
         return _value_mark(item, live_value) if has_live_value(item) else None
     stored = menu.config_object.get_option(option)

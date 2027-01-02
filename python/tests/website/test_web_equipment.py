@@ -3,7 +3,11 @@ import time
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
-from web_test_utils import login_to_equipment, login_with_password, get_homepage_url
+from web_test_utils import (
+    login_to_equipment,
+    login_with_password,
+    navigate_to_page,
+)
 
 """
 The test_web_equipment.py file contains comprehensive tests for PiFinder's equipment management web interface.
@@ -60,38 +64,7 @@ def test_equipment_navigation_from_home(driver, window_size, viewport_name):
     # Set the window size for this test run
     driver.set_window_size(*window_size)
 
-    # Navigate to home page
-    driver.get(get_homepage_url())
-
-    # Wait for the page to load by checking for the navigation
-    WebDriverWait(driver, 10).until(
-        EC.presence_of_element_located((By.TAG_NAME, "nav"))
-    )
-
-    # Try to find Equipment link in desktop menu first, then mobile menu
-    try:
-        # Desktop menu (visible on larger screens)
-        equipment_link = WebDriverWait(driver, 5).until(
-            EC.element_to_be_clickable(
-                (By.CSS_SELECTOR, ".hide-on-med-and-down a[href='/equipment']")
-            )
-        )
-    except Exception:
-        # Mobile menu - need to click hamburger first
-        hamburger = WebDriverWait(driver, 5).until(
-            EC.element_to_be_clickable((By.CLASS_NAME, "sidenav-trigger"))
-        )
-        hamburger.click()
-
-        # Wait for mobile menu to open and find Equipment link
-        equipment_link = WebDriverWait(driver, 5).until(
-            EC.element_to_be_clickable(
-                (By.CSS_SELECTOR, "#nav-mobile a[href='/equipment']")
-            )
-        )
-    # Use JS click: Safari's sidenav animation may not be complete even when
-    # element_to_be_clickable passes, causing ElementNotInteractableException.
-    driver.execute_script("arguments[0].click();", equipment_link)
+    navigate_to_page(driver, "/equipment")
 
     # Check if we need to login (redirected to login page)
     try:
@@ -148,7 +121,6 @@ def test_equipment_instruments_table_structure(driver):
         "Aperture",
         "Focal Length (mm)",
         "Obstruction %",
-        "Mount Type",
         "Flip",
         "Flop",
         "Reverse Arrow A",
@@ -220,7 +192,6 @@ def test_equipment_add_instrument_functionality(driver):
         "aperture": "200",
         "focal_length": "1000",
         "obstruction": "35",
-        "mount_type": "equatorial",  # Use the actual option value from template
     }
 
     # Navigate and login to equipment page
@@ -605,31 +576,6 @@ def _fill_instrument_form(driver, instrument_data):
     obstruction_field = driver.find_element(By.ID, "obstruction_perc")
     obstruction_field.clear()
     obstruction_field.send_keys(instrument_data["obstruction"])
-
-    # Mount type dropdown - handle Materialize select
-    # Click the Materialize dropdown trigger
-    dropdown_trigger = WebDriverWait(driver, 10).until(
-        EC.element_to_be_clickable(
-            (By.CSS_SELECTOR, ".select-dropdown.dropdown-trigger")
-        )
-    )
-    dropdown_trigger.click()
-
-    # Wait for dropdown options to appear and select the desired option
-    option_xpath = f"//li/span[contains(text(), '{_get_mount_type_display_text(instrument_data['mount_type'])}')]"
-    option_element = WebDriverWait(driver, 10).until(
-        EC.element_to_be_clickable((By.XPATH, option_xpath))
-    )
-    option_element.click()
-
-
-def _get_mount_type_display_text(value):
-    """Convert mount type value to display text"""
-    if value == "alt/az":
-        return "Alt/Az"
-    elif value == "equatorial":
-        return "Equatorial"
-    return value
 
 
 def _fill_eyepiece_form(driver, eyepiece_data):

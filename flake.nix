@@ -1,6 +1,11 @@
 {
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+    # Only for the data packs (ADR 0040). The store path of a pack depends on
+    # the nixpkgs that builds it, and devices download the pack by that path.
+    # The fixed commit keeps the path equal to the one in the pack cache when
+    # nixpkgs changes. A new commit here needs an "Upload data packs" run.
+    nixpkgs-packs.url = "github:NixOS/nixpkgs/c56a87d8e41ce69bd2af57eb35dcc117a9dfca33";
     nixos-hardware = {
       url = "github:NixOS/nixos-hardware";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -23,7 +28,7 @@
     };
   };
 
-  outputs = { self, nixpkgs, nixos-hardware, pyproject-nix, uv2nix, pyproject-build-systems, ... }: let
+  outputs = { self, nixpkgs, nixpkgs-packs, nixos-hardware, pyproject-nix, uv2nix, pyproject-build-systems, ... }: let
     # Flake inputs the python-env module needs, passed via specialArgs.
     pythonInputs = { inherit nixos-hardware pyproject-nix uv2nix pyproject-build-systems; };
     # The release version that the SD images record in current-build.json.
@@ -57,6 +62,8 @@
       boot.initrd.availableKernelModules = lib.mkForce [
         "mmc_block" "usbhid" "usb_storage" "vc4"
         "crc32c" "xxhash64" "sha256" "blake2b-256"
+        # systemd in stage 1 asks for it.
+        "autofs"
       ];
     };
 
@@ -65,7 +72,11 @@
       nixos-hardware.nixosModules.raspberry-pi-4
       ./nixos/hardware.nix
       ./nixos/networking.nix
+      ./nixos/first-password.nix
+      ./nixos/file-share.nix
       ./nixos/services.nix
+      ./nixos/indi.nix
+      ./nixos/time.nix
       ./nixos/telemetry.nix
       ./nixos/stop-log.nix
       ./nixos/python-env.nix
@@ -159,6 +170,13 @@
             mkdir -p ./files/var/lib/pifinder
             printf '%s\n' ${lib.escapeShellArg (builtins.toJSON currentBuild)} \
               > ./files/var/lib/pifinder/current-build.json
+            # The first boot makes a random access point name and passphrase,
+            # and deletes this file (pifinder-ap-profile in networking.nix).
+            # The migration image does not have it: it has no Connect WiFi
+            # screen that shows the passphrase.
+            touch ./files/var/lib/pifinder/ap-provision
+            # The same for the login password (nixos/first-password.nix).
+            touch ./files/var/lib/pifinder/password-provision
           '' + lib.optionalString fullImage (fullImagePacks config);
           sdImage.storePaths = lib.optionals fullImage
             (map (pack: pack.package) (lib.attrValues (fullPacks config)));
@@ -263,68 +281,36 @@
           # Override the minimal module list from commonModules — add network drivers
           # Note: genet (RPi4 ethernet) is built into the kernel, not a module
           boot.initrd.availableKernelModules = lib.mkForce [
-            "mmc_block" "usbhid" "usb_storage" "vc4"
+            "mmc_block" "usbhid" "usb_storage" "vc4" "autofs"
           ];
-          # Add boot-splash to initrd
-          boot.initrd.extraUtilsCommands = ''
-            copy_bin_and_libs ${boot-splash}/bin/boot-splash
-          '';
+          # Static splash image, as early as possible
+          boot.initrd.systemd.storePaths = [ "${boot-splash}/bin/boot-splash" ];
+          boot.initrd.systemd.services.boot-splash = {
+            description = "Show the static splash image";
+            wantedBy = [ "initrd.target" ];
+            after = [ "systemd-modules-load.service" ];
+            unitConfig.DefaultDependencies = false;
+            serviceConfig = {
+              Type = "oneshot";
+              ExecStart = "-${boot-splash}/bin/boot-splash --static";
+            };
+          };
           # Disable predictable interface names so eth0 works
           boot.kernelParams = [ "net.ifnames=0" "biosdevname=0" ];
-          boot.initrd.network = {
+          # DHCP on eth0 before the NFS root is mounted. The address stays
+          # after stage 1, because the root file system needs it.
+          boot.initrd.systemd.network = {
             enable = true;
+            networks."10-eth0" = {
+              matchConfig.Name = "eth0";
+              networkConfig = {
+                DHCP = "ipv4";
+                KeepConfiguration = "yes";
+              };
+              linkConfig.RequiredForOnline = "routable";
+            };
           };
-          # Show static splash, then configure network
-          boot.initrd.postDeviceCommands = ''
-            # Create device nodes for SPI OLED
-            mkdir -p /dev
-            mknod -m 666 /dev/spidev0.0 c 153 0 2>/dev/null || true
-            mknod -m 666 /dev/gpiochip0 c 254 0 2>/dev/null || true
-
-            # Show static splash image (--static flag = display once and exit)
-            boot-splash --static || true
-            # Wait for interface to appear (up to 30 seconds)
-            echo "Waiting for eth0..."
-            for i in $(seq 1 60); do
-              if ip link show eth0 >/dev/null 2>&1; then
-                echo "eth0 found after $i attempts"
-                break
-              fi
-              sleep 0.5
-            done
-
-            ip link set eth0 up
-
-            # Wait for link carrier (cable connected)
-            echo "Waiting for link carrier..."
-            for i in $(seq 1 20); do
-              if [ "$(cat /sys/class/net/eth0/carrier 2>/dev/null)" = "1" ]; then
-                echo "Link up after $i attempts"
-                break
-              fi
-              sleep 0.5
-            done
-
-            # DHCP with retries
-            echo "Starting DHCP..."
-            for attempt in 1 2 3; do
-              if udhcpc -i eth0 -t 5 -T 3 -n -q -s /etc/udhcpc.script; then
-                echo "DHCP succeeded on attempt $attempt"
-                break
-              fi
-              echo "DHCP attempt $attempt failed, retrying..."
-              sleep 2
-            done
-
-            # Verify we got an IP
-            if ip addr show eth0 | grep -q "inet "; then
-              echo "Network configured:"
-              ip addr show eth0
-            else
-              echo "WARNING: No IP address on eth0!"
-              ip addr show eth0
-            fi
-          '';
+          boot.initrd.network.flushBeforeStage2 = false;
           # NFS root filesystem - NFSv4 with disabled caching for Nix compatibility
           fileSystems."/" = {
             device = "192.168.5.12:/srv/nfs/pifinder";
@@ -342,6 +328,8 @@
     };
     # Custom u-boot variants
     pkgsAarch64 = import nixpkgs { system = "aarch64-linux"; };
+    # Builds the data packs, and nothing else.
+    pkgsPacks = import nixpkgs-packs { system = "aarch64-linux"; };
     # SD boot: straight to mmc extlinux, with the boot counter (ADR 0038).
     ubootSD = import ./nixos/pkgs/uboot-sd.nix { pkgs = pkgsAarch64; };
     # Netboot: PCI + DHCP + PXE
@@ -495,11 +483,7 @@
         ${uvShellEnv pyPkgs}
         ${pkgs.lib.optionalString web "export CHROME_BINARY=${browserPkgs.chromium}/bin/chromium"}
         export PYTHONPATH="${pkgs.libcamera}/lib/python3.13/site-packages:$PYTHONPATH"
-        export GI_TYPELIB_PATH="${pkgs.lib.makeSearchPath "lib/girepository-1.0" [
-          pkgs.networkmanager
-          pkgs.glib.out
-          pkgs.gobject-introspection
-        ]}:$GI_TYPELIB_PATH"
+        export GI_TYPELIB_PATH="${import ./nixos/pkgs/nm-typelibs.nix { inherit pkgs; }}:$GI_TYPELIB_PATH"
         export LIBCAMERA_IPA_MODULE_PATH="${pkgs.libcamera}/lib/libcamera"
       '';
     };
@@ -526,7 +510,7 @@
         (builtins.readDir ./nixos/pkgs/packs);
     in lib.mapAttrs' (file: _: lib.nameValuePair (lib.removeSuffix ".json" file)
       (import ./nixos/pkgs/data-pack.nix {
-        pkgs = pkgsAarch64;
+        pkgs = pkgsPacks;
         manifestFile = ./nixos/pkgs/packs + "/${file}";
       })) packFiles;
 
@@ -553,6 +537,8 @@
       }).config.system.build.sdImage;
     };
     packages.aarch64-linux = {
+      # The device's INDI, for the mount tests: nix shell .#indi
+      indi = import ./nixos/pkgs/indi.nix { pkgs = pkgsAarch64; };
       migration-tarball = migrationTarball;
       uboot-sd = ubootSD;
       uboot-netboot = ubootNetboot;
@@ -583,6 +569,14 @@
     };
 
     packages.x86_64-linux.pifinder-kernel-cross = pifinderCrossKernel;
+    # The same INDI for a developer desktop.
+    packages.x86_64-linux.indi = import ./nixos/pkgs/indi.nix {
+      pkgs = nixpkgs.legacyPackages.x86_64-linux;
+    };
+
+    # VM test of the indiserver service and its driver FIFO.
+    checks.x86_64-linux.indiserver =
+      nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/indiserver/test.nix;
     # VM test of a second device that claims the address of the PiFinder.
     checks.x86_64-linux.arp-conflict =
       nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/arp-conflict/test.nix;
@@ -590,6 +584,9 @@
     checks.x86_64-linux.telemetry-log =
       nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/telemetry-log/test.nix;
 
+    # VM test of the GPS time path (gpsd -> chrony -> system clock).
+    checks.x86_64-linux.chrony-gps =
+      nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/chrony-gps/test.nix;
     # VM test of the space guard that frees a full SD card at boot.
     checks.x86_64-linux.space-guard =
       nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/space-guard/test.nix;
@@ -617,6 +614,19 @@
     # the networks converted from Pi OS, with virtual radios.
     checks.x86_64-linux.migration-wifi =
       nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/migration-wifi/test.nix;
+    # VM test of the access point: its random name and passphrase on a new SD
+    # image, and the change of both through sys_utils.
+    checks.x86_64-linux.ap-security =
+      nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/ap-security/test.nix;
+    # VM test of the WiFi scan that the Network page lists.
+    checks.x86_64-linux.wifi-scan =
+      nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/wifi-scan/test.nix;
+    # VM test of the SMB share and its login (ADR 0072).
+    checks.x86_64-linux.file-share =
+      nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/file-share/test.nix;
+    # VM test of the random login password on a new SD image.
+    checks.x86_64-linux.first-password =
+      nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/first-password/test.nix;
     # The WiFi repair with 1000 random networks through the 2.6.4 converter.
     checks.x86_64-linux.migration-wifi-random =
       nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest ./nixos/tests/migration-wifi/random.nix;

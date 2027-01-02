@@ -20,7 +20,7 @@ in
 
   nodes.machine = {
     imports = [ ../../stop-log.nix ];
-    services.journald.extraConfig = "Storage=volatile";
+    services.journald.settings.Journal.Storage = "volatile";
     users.users.pifinder = { isNormalUser = true; group = "users"; };
     systemd.tmpfiles.rules = [ "d /run/pifinder 0755 pifinder users -" ];
     environment.systemPackages = [ note ];

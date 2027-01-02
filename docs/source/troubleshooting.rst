@@ -127,6 +127,40 @@ At each start, when the card is almost full, the PiFinder deletes the files that
 uses before the software starts.  The start then takes longer.
 
 
+Sending diagnostics to the PiFinder team
+----------------------------------------
+
+When you ask for help, send the diagnostics of your PiFinder.  They contain the version,
+the state of the parts and the last errors.  They contain no passwords.  The logs can
+contain your location.  Select the way that works on your PiFinder:
+
+- **With the web interface.**  Open the Tools page of the
+  :ref:`web interface <connectivity:web interface>` and click **Download Diagnostics**.
+  Send the file by email or on Discord.  This also works when the screen of the PiFinder
+  is broken.  It does not need the internet: the phone can be on the WiFi of the PiFinder.
+- **With the screen, and no network.**  Select **Tools > Diagnostics > Report**.  The
+  screen shows a summary.  Press **SQUARE** for QR codes.  Take a photo of each page from
+  about 20 cm, and press **RIGHT** for the next page.
+- **A video of the screen.**  Press **SQUARE** again for the QR video.  It contains more of
+  the log than the photos.  Film the screen from about 15 cm for 10 seconds, until the bar
+  under the code is full again.  Hold the phone still.
+- **With the SD card in a computer.**  See the next section.
+
+Send the original photos or video by email or on Discord.  Some chat apps, such as
+WhatsApp, make photos and videos smaller, and the codes then cannot be read.
+
+For more detail, set **Debug logging** on before you make the fault happen again (see
+:ref:`connectivity:logging configuration`).
+
+The PiFinder team reads the photos or the video with this command, from the ``python``
+folder of the repository.  For a video, it needs ``ffmpeg``.
+
+.. code-block:: bash
+
+   uv run python -m PiFinder.diag_decode photo1.jpg photo2.jpg
+   uv run python -m PiFinder.diag_decode video.mp4
+
+
 Getting the details of a failure
 --------------------------------
 
@@ -142,11 +176,12 @@ three ways to get it:
 - **Over the network, also when the software does not start.**  Open the SMB share of the
   PiFinder (see :ref:`connectivity:shared data access`), then the **diagnostics** folder.
   It contains the 5 newest records.
-- **When the software runs.**  Use **Download All Logs** on the Logs page of the
+- **When the software runs.**  Use **Download Diagnostics** on the Tools page of the
   :ref:`web interface <connectivity:web interface>`.  The download contains the 5 newest
-  records.
+  records.  With mount control on, it also contains the journal of the mount INDI server
+  since the last boot (``indiserver-journal.txt``).
 
-If the PiFinder stops or restarts by itself, use **Download All Logs** too.  The folder
+If the PiFinder stops or restarts by itself, use **Download Diagnostics** too.  The folder
 **stop-logs** in the download has a record of each of the last 5 shutdowns and restarts.
 **stop-1.txt** is the newest.  It shows what asked for the stop.  A loss of power leaves no
 record.
@@ -295,6 +330,11 @@ without tools, so it's easy to reposition the PiFinder for a different telescope
 setting describing where the screen used to face.  Set it to match under Settings, as
 described in :ref:`user_guide:positions and pifinder type`.
 
+The PiFinder can also find this fault by itself.  After some pushes of the telescope between
+plate solves, it shows **Camera angle 90° off, Check PiFinder Type** (with the angle that it
+measured).  If the type is correct, check if the camera is tilted in its holder.  The PiFinder
+corrects an angle of up to 10° without a message.
+
 .. note::
    You can also configure the clockwise / counter-clockwise Push-To arrows to suit how you
    picture turning your telescope.  If only the left/right (azimuth) direction feels reversed,
@@ -394,9 +434,12 @@ Frequently Asked Questions
    can't reach the internet to check.  That is a connectivity issue, not a reason to re-image.
    Full details are in :ref:`user_guide:update software`.
 
-**What's the default password for the web interface?**
-   ``solveit``, all lowercase, one word.  You can view the home screen without it.  The other
-   pages require it.  You can change it on the web interface's Tools page.
+**What's the password for the web interface?**
+   Select **Start > Connect** on the PiFinder, press **RIGHT**, and then press **SQUARE**.  Or scan its QR code
+   to log in without the password.  A new SD card has a random password.  A
+   PiFinder that you updated keeps its password.  The default there was ``solveit``, all
+   lowercase, one word.  You can view the home screen without the password.  The other pages
+   require it.  You can change it on the web interface's Tools page.
 
 **How long does the battery last?**
    About ten hours, and that is a floor.  It was measured with the camera solving
@@ -416,8 +459,8 @@ Frequently Asked Questions
       |v3_docs|
 
 **Where are my saved observations and images?**
-   On the PiFinder's network share, reachable at ``//pifinder.local/PiFinder_data``
-   (connect as guest, no password).  See :ref:`connectivity:shared data access`.
+   On the PiFinder's network share, reachable at ``//pifinder.local/shared``
+   (name ``pifinder``, with the password of the web interface).  See :ref:`connectivity:shared data access`.
 
 **Can I connect SkySafari?**
    Yes.  The PiFinder talks to SkySafari and other planetarium apps over WiFi.  See the
@@ -437,8 +480,8 @@ Frequently Asked Questions
 
 **Can I use the PiFinder on an EQ mount?**
    Yes.  The PiFinder works with any mount, and plate solving behaves the same whatever the
-   mount type.  Switch it to EQ mode in the :ref:`user_guide:settings menu` by setting
-   "Mount Type" to EQ, which presents Push-To distances in RA/Dec instead of Alt/Az.
+   mount type.  Open Tools, then :doc:`Equipment <equipment>`, then Mount, and set "Mount
+   Type" to Equatorial.  Push-To then shows its distances in RA/Dec instead of Alt/Az.
 
    An equatorial *platform* is the exception.  Leave "Mount Type" on Alt/Az when you put an
    alt-az telescope, such as a Dobsonian, on a tracking platform.  You still move the
@@ -451,11 +494,9 @@ Frequently Asked Questions
    mode fully, with accelerometer tracking.
 
 **Can I control my motorized (GoTo) mount with the PiFinder?**
-   Not yet.  This is in active development.  It will rely on INDI support for your mount, so
-   even once the software is ready it may not work with every mount.  Check INDI's
-   supported-mount list at http://drivers.indilib.org/mounts/.  There is no arrival date yet,
-   because it depends on a planned move to a newer OS distribution with a more current version
-   of INDI.
+   Yes, as an experimental feature of the NixOS image.  The PiFinder moves the mount
+   through INDI, so your mount needs an INDI driver.  Check INDI's supported-mount list at
+   http://drivers.indilib.org/mounts/.  See :doc:`mount_control`.
 
 **The operating system clock is wrong.  Does that matter?**
    No.  The PiFinder runs standalone without internet, and the Raspberry Pi has no real-time
@@ -464,7 +505,12 @@ Frequently Asked Questions
    has been turned off for a while.  The software doesn't trust the system clock.  It uses GPS
    time for everything except log-file timestamps.
 
-   To sync the system clock to GPS time, run these commands in a terminal on the PiFinder:
+   On the NixOS image, chrony already syncs the system clock.  It uses GPS time as soon as
+   the GPS has a fix, and internet NTP servers when they are available.  To see the time
+   sources, run ``chronyc sources`` in a terminal on the PiFinder.
+
+   On a Raspberry Pi OS install, to sync the system clock to GPS time, run these commands in
+   a terminal on the PiFinder:
 
    .. code-block:: bash
 
