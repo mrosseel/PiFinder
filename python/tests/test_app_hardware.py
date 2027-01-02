@@ -8,7 +8,11 @@ from unittest.mock import Mock
 import pytest
 
 from PiFinder.app import hardware
-from PiFinder.app.hardware import HardwareSelectionError, select_hardware
+from PiFinder.app.hardware import (
+    KEYBOARD_CHOICES,
+    HardwareSelectionError,
+    select_hardware,
+)
 from PiFinder.types.hardware import HardwareCapabilities
 
 pytestmark = pytest.mark.unit
@@ -219,6 +223,16 @@ def test_the_camera_option(camera, module):
         options(fakehardware=True, camera=camera), import_module=FakeImporter()
     )
     assert profile.camera.__name__ == module
+
+
+@pytest.mark.parametrize("display", ["pg_128", "pg_320"])
+def test_a_pygame_window_reads_the_keys_for_each_keyboard_option(display):
+    for keyboard in KEYBOARD_CHOICES:
+        profile = select_hardware(
+            options(fakehardware=True, display=display, keyboard=keyboard),
+            import_module=FakeImporter(),
+        )
+        assert profile.keyboard.__name__ == "PiFinder.keyboard_none"
 
 
 @pytest.mark.parametrize("fakehardware", [True, False])

@@ -232,6 +232,13 @@ PiFinder software reads compiled ``.mo`` files, which it makes from the ``.po`` 
 When you edit the files, check for each entry that has a ``msgstr ""`` line, which means the string is not translated yet.
 You also need to check the translations of strings marked as "fuzzy". You need to remove the "fuzzy" line, once you have checked the translation.
 
+A label of the Quick Menu has a width limit, because it sits on one quarter of
+a ring.  The limit is 8 characters.  A Chinese character counts as two.  Each
+of these labels has a ``TRANSLATORS`` comment in the code, and the ``.po`` files
+show it as a ``#.`` line above the string.  The test
+``tests/test_marking_menu_labels.py`` fails for a label that is wider, and for
+a label without the comment.
+
 The Babel toolchain extracts the strings and updates the ``.po`` files. Run it each time
 you add or change a string in the code. Run it from ``python/`` inside the
 dev shell (see `Step 3: Enter the dev shell`_):

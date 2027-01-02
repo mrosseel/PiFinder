@@ -33,8 +33,8 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from PIL import Image, ImageDraw
 
-from PiFinder.cat_images import cardinal_vectors
 from PiFinder.mount_client.settings import MountSettings
+from PiFinder.object_images.image_utils import cardinal_vectors
 from PiFinder.types.mount import (
     DISTANCE_PHASES,
     MountStatus,

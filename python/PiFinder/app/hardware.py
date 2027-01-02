@@ -23,6 +23,10 @@ rlogger = logging.getLogger()
 CAMERA_CHOICES = ("pi", "debug", "none")
 KEYBOARD_CHOICES = ("pi", "local", "none")
 
+# With these displays the main loop always reads the keys of the pygame
+# window, for each value of --keyboard.
+PYGAME_KEY_DISPLAYS = ("pg_128", "pg_320")
+
 
 class HardwareSelectionError(Exception):
     """A command-line option has no module, or does not fit the selected
@@ -151,7 +155,11 @@ def select_hardware(
         rlogger.warning("not using camera")
         camera = import_module("PiFinder.camera_none")
 
-    if keyboard_type == "pi":
+    if display_hardware in PYGAME_KEY_DISPLAYS:
+        keyboard = import_module("PiFinder.keyboard_none")
+
+        rlogger.info("using pygame keyboard (main loop captures keys)")
+    elif keyboard_type == "pi":
         keyboard = import_module("PiFinder.keyboard_pi")
 
         rlogger.info("using pi keyboard hat")

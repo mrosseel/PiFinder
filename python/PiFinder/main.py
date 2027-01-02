@@ -33,6 +33,7 @@ from PiFinder.compile_translations import compile_translations
 
 from PiFinder.multiproclogging import MultiprocLogging
 from PiFinder.catalogs import CatalogBuilder, CatalogFilter, Catalogs
+from PiFinder.object_images.gaia_chart import get_gaia_chart_generator
 from PiFinder.state_snapshot import SnapshotBlock, StateReader, attach_writer
 
 from PiFinder.app.app import App
@@ -231,6 +232,15 @@ def main(
             _new_filter = CatalogFilter(shared_state=CurrentSnapshot())
             _new_filter.load_from_config(cfg)
             catalogs.set_catalog_filter(_new_filter)
+
+            # Load the Gaia catalog in the background, so the first chart
+            # does not wait for it. The generator only reads the location and
+            # the SQM, so it gets the snapshot of the current frame.
+            console.write("   Gaia Charts")
+            console.update()
+            logger.info("   Initializing Gaia chart generator...")
+            get_gaia_chart_generator(cfg, CurrentSnapshot()).ensure_catalog_loading()
+
             console.write("   Menus")
             console.update()
 
