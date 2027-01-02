@@ -11,6 +11,7 @@ import pytest
 
 from PiFinder.app.app import App, current_ui_snapshot, publish_ui_snapshot
 from PiFinder.app.backlight import Backlight
+from PiFinder.app import app as app_module
 from PiFinder.app.handlers import console as console_module
 from PiFinder.app.queues import Queues
 from PiFinder.keyboard_interface import KeyboardInterface as K
@@ -146,6 +147,13 @@ def test_one_pass_runs_the_handlers_in_order(rig):
         ("power", True),
         "display",
     ]
+
+
+def test_a_pass_shows_the_result_of_a_satellite_download(rig, monkeypatch):
+    show = Mock()
+    monkeypatch.setattr(app_module.sat_groups, "show_next_message", show)
+    rig.app.tick()
+    show.assert_called_once_with(rig.menu_manager)
 
 
 def test_a_pass_publishes_one_snapshot(rig):

@@ -279,7 +279,6 @@ DISTANCE_PHASES = (
     "MOUNT_TARGET_FOLLOW",
 )
 
-
 # Phases without a connected mount.
 UNCONNECTED_PHASES = (
     "MOUNT_UNKNOWN",
@@ -301,8 +300,11 @@ def is_connected(status: Optional[MountStatus], now: Optional[float] = None) -> 
 
 # Phases in which the PiFinder must not sleep. The camera takes only one frame
 # in 30 seconds during a sleep, and a goto, a model build and an alignment wait
-# for a plate solve.
+# for a plate solve. A key press that wakes the PiFinder does nothing else, so a
+# sleep during a follow, with its wait at the meet point, would lose the "I see
+# it" press.
 AWAKE_PHASES = (
+    "MOUNT_TARGET_FOLLOW",
     "MOUNT_TARGET_ACQUISITION_MOVE",
     "MOUNT_TARGET_ACQUISITION_REFINE",
     "MOUNT_MODEL_BUILD",

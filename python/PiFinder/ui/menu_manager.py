@@ -258,8 +258,8 @@ class MenuManager:
             if oldest not in self.stack:
                 oldest.inactive()
 
-    def message(self, message: str, timeout: float) -> None:
-        self.stack[-1].message(message, timeout, private=self.is_private())
+    def message(self, message: str, timeout: float, size=None) -> None:
+        self.stack[-1].message(message, timeout, size=size, private=self.is_private())
 
     def _cut_stack(self, depth: int) -> None:
         """Keeps the bottom ``depth`` screens. A running slide animation

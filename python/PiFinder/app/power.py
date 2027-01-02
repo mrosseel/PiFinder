@@ -8,8 +8,8 @@ from PiFinder.types.mount import keeps_awake
 
 
 def must_stay_awake(menu_manager: Any, snapshot: Any) -> bool:
-    """True while the screen on top or a mount goto must keep the PiFinder
-    awake."""
+    """True while the screen on top, a mount goto or a mount follow must
+    keep the PiFinder awake."""
     return menu_manager.keep_awake() or keeps_awake(snapshot.mount_status())
 
 

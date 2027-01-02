@@ -41,6 +41,7 @@
     "mount_control_address": "",
     "mount_control_arrows": "eyepiece",
     "mount_control_track_rate": "auto",
+    "mount_control_max_wait_min": 30,
     "mount_control_min_alt": 0,
     "mount_control_max_alt": 90,
     "mount_control_limit_override": false,
@@ -57,6 +58,8 @@
         "Str",
         "PL",
         "CM",
+        "MP",
+        "SA",
         "RDS"
     ],
     "filter.object_types": [
@@ -74,7 +77,9 @@
         "*",
         "?",
         "Pla",
-        "CM"
+        "CM",
+        "AS",
+        "Sat"
     ],
     "filter.constellations": [
         "And",

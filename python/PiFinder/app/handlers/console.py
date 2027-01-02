@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Callable
 import PiFinder.i18n  # noqa: F401
 from PiFinder.i18n import N_
 from PiFinder.state_utils import sleep_for_framerate
+from PiFinder.ui import sat_groups
 
 # Mypy i8n fix
 if TYPE_CHECKING:
@@ -29,7 +30,9 @@ DEGRADED_MESSAGES = {
 DEGRADED_DEFAULT = N_("Degraded\nCheck Status")
 
 # Seconds on screen of a [kind, text] console message, by kind.
-STATUS_MESSAGE_SECONDS = {"WARNING": 3.0, "MOUNT": 1.5, "SETUP": 5.0}
+STATUS_MESSAGE_SECONDS = {"WARNING": 3.0, "MOUNT": 1.5, "CONFIRM": 2.0, "SETUP": 5.0}
+# Seconds on screen of a console message of three lines or more.
+LONG_MESSAGE_SECONDS = 6.0
 
 # Seconds on screen of a DEGRADED_OPS warning. The handler reads no other
 # console message as long, so the next warning or status message does not
@@ -45,15 +48,24 @@ def degraded_message(console_msg: str) -> str:
 
 def show_status_message(menu_manager: Any, console: Any, message: Any) -> None:
     """Show a [kind, text] message from a worker process on the screen,
-    and keep it in the console log. Kinds: "WARNING" (a fault),
-    "SETUP" (a setting to check) and "MOUNT" (mount control progress)."""
+    and keep it in the console log. Kinds: "WARNING" (a fault), "SETUP" (a
+    setting to check), "MOUNT" (mount control progress) and "CONFIRM" (the
+    mount accepted a user input, for example "Seen"). The mount page hides
+    "MOUNT" only."""
     kind, text = str(message[0]), str(message[1])
     # A line of the console log has no line break.
     console.write(f"{kind}: {text}".replace("\n", " "))
     # The mount page shows mount progress in its status band.
     if kind == "MOUNT" and getattr(menu_manager.stack[-1], "shows_mount_status", False):
         return
-    menu_manager.message(text, STATUS_MESSAGE_SECONDS.get(kind, 2.0))
+    seconds = STATUS_MESSAGE_SECONDS.get(kind, 2.0)
+    lines = text.count("\n") + 1
+    if lines > 2:
+        # A longer message gets a larger box and more time.
+        size = sat_groups.message_box(menu_manager.stack[-1], lines)
+        menu_manager.message(text, max(seconds, LONG_MESSAGE_SECONDS), size=size)
+        return
+    menu_manager.message(text, seconds)
 
 
 class ConsoleHandler:

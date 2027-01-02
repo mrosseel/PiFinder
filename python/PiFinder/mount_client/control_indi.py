@@ -79,6 +79,7 @@ from PiFinder.mount_client.settings import (
     MAX_ALT_OFF,
     MIN_ALT_OFF,
     MountSettings,
+    max_wait_min,
 )
 from PiFinder.mount_client.control import (
     GOTO_SYNC_MAX_AGE_S,
@@ -462,6 +463,7 @@ class MountControlIndi(MountControlBase):
         log_queue: Optional[Queue],
         settings: MountSettings,
         load_settings: Optional[Callable[[], MountSettings]] = None,
+        load_max_wait: Optional[Callable[[], float]] = None,
         rate_sign_store: Optional[RateSignStore] = None,
         motion_sign_store: Optional[RateSignStore] = None,
         known_port_store: Optional[KnownPortStore] = None,
@@ -477,6 +479,8 @@ class MountControlIndi(MountControlBase):
         self._load_settings = load_settings or settings_from_config
         # Reads the track rate setting (track_rates.OPTION).
         self._load_track_rate: Callable[[], str] = track_rate_from_config
+        self._load_max_wait = load_max_wait or max_wait_from_config
+        self.max_wait_min = self._load_max_wait()
         self.log_queue = log_queue
         self.indi_host = indi_host
         self.indi_port = indi_port
@@ -663,8 +667,10 @@ class MountControlIndi(MountControlBase):
     def reload_settings(self) -> None:
         """Apply changed settings at once: stop a move, disconnect, change
         the driver if the model changed, and connect again if mount control
-        is on. A change of only LIVE_FIELDS (the altitude limits, keep
+        is on. The longest wait at a meet point changes without a new
+        connection. A change of only LIVE_FIELDS (the altitude limits, keep
         centred, tracking, sync, pointing model) keeps the connection."""
+        self.max_wait_min = self._load_max_wait()
         new = self._load_settings()
         if new == self.settings:
             return
@@ -3192,6 +3198,10 @@ def settings_from_config() -> MountSettings:
 def track_rate_from_config() -> str:
     """The track rate setting: track_rates.AUTO or a fixed rate."""
     return config.Config().get_option(track_rates.OPTION, track_rates.AUTO)
+
+
+def max_wait_from_config() -> float:
+    return max_wait_min(config.Config())
 
 
 def run(

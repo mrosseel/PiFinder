@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-19 18:19+0100\n"
+"POT-Creation-Date: 2026-12-19 06:10+0100\n"
 "PO-Revision-Date: 2025-02-05 15:00+0800\n"
 "Last-Translator: ClawdPulse\n"
 "Language: zh_CN\n"
@@ -27,14 +27,20 @@ msgstr "深空天体"
 msgid "Stars"
 msgstr "恒星"
 
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/catalog_names.py
+msgid "Small bodies"
+msgstr "小天体"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/catalog_names.py PiFinder/server.py views/base.html
+#: views/satellites.html
+msgid "Satellites"
+msgstr "人造卫星"
+
 #: PiFinder/catalog_names.py
 msgid "Planets"
 msgstr "行星"
-
-# AI-TRANSLATED (claude): needs human review
-#: PiFinder/catalog_names.py
-msgid "Comets"
-msgstr "彗星"
 
 #: PiFinder/catalog_names.py
 msgid "Abell Pn"
@@ -131,6 +137,16 @@ msgstr "WDS双星"
 #: PiFinder/catalog_names.py
 msgid "TLK 90 Variables"
 msgstr "TLK 90变星"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/catalog_names.py
+msgid "Comets"
+msgstr "彗星"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/catalog_names.py
+msgid "Asteroids"
+msgstr "小行星"
 
 # AI-TRANSLATED (claude): needs human review
 #: PiFinder/dev_web.py views/base.html views/dev_skysim.html
@@ -236,6 +252,18 @@ msgstr "行星"
 msgid "Comet"
 msgstr "彗星"
 
+# AI-TRANSLATED (claude): needs human review
+#. TRANSLATORS: Object type
+#: PiFinder/obj_types.py
+msgid "Asteroid"
+msgstr "小行星"
+
+# AI-TRANSLATED (claude): needs human review
+#. TRANSLATORS: Object type
+#: PiFinder/obj_types.py views/satellites.html
+msgid "Satellite"
+msgstr "人造卫星"
+
 #. TRANSLATORS: Object type
 #: PiFinder/obj_types.py
 msgid "Unkn"
@@ -245,6 +273,15 @@ msgstr "未知"
 #: PiFinder/recovery.py
 msgid "Recovery"
 msgstr "恢复模式"
+
+# AI-TRANSLATED (claude): needs human review
+#. TRANSLATORS: Quick Menu label, at most 8 characters (a Chinese character
+#. counts as two)
+#: PiFinder/satellite_catalog.py PiFinder/server.py views/data.html
+#: views/edit_eyepiece.html views/equipment.html views/locations.html
+#: views/network.html views/satellites.html
+msgid "Name"
+msgstr "名称"
 
 # AI-TRANSLATED (claude): needs human review
 #: PiFinder/server.py
@@ -269,12 +306,6 @@ msgstr "%(field)s 必须在 %(minimum)s 和 %(maximum)s 之间"
 #, python-format
 msgid "%(field)s must be %(maximum)s characters or fewer"
 msgstr "%(field)s 不能超过 %(maximum)s 个字符"
-
-# AI-TRANSLATED (claude): needs human review
-#: PiFinder/server.py views/data.html views/edit_eyepiece.html
-#: views/equipment.html views/locations.html views/network.html
-msgid "Name"
-msgstr "名称"
 
 # AI-TRANSLATED (claude): needs human review
 #: PiFinder/server.py views/edit_eyepiece.html views/edit_instrument.html
@@ -378,6 +409,7 @@ msgid "Longitude"
 msgstr "经度"
 
 #: PiFinder/server.py PiFinder/ui/menu_structure.py views/locations.html
+#: views/satellites.html
 msgid "Altitude"
 msgstr "高度"
 
@@ -595,6 +627,52 @@ msgid "Uncertain times"
 msgstr "不确定的时间"
 
 # AI-TRANSLATED (claude): needs human review
+#: PiFinder/server.py
+#, python-brace-format
+msgid "Not found: {norad}"
+msgstr "未找到：{norad}"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/server.py
+msgid "The file is too large. The limit is 1 MB."
+msgstr "文件太大。上限为 1 MB。"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/server.py
+#, python-brace-format
+msgid "Saved {count}: {names}"
+msgstr "已保存 {count} 个：{names}"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/server.py
+msgid "Paste element sets or give a NORAD number"
+msgstr "粘贴轨道根数或输入 NORAD 编号"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/server.py
+#, python-brace-format
+msgid "Deleted {norad}"
+msgstr "已删除 {norad}"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/server.py
+#, python-brace-format
+msgid "Select {name} first"
+msgstr "请先选择 {name}"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/server.py
+#, python-brace-format
+msgid "Disabled {name}"
+msgstr "已停用 {name}"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/server.py
+#, python-brace-format
+msgid "Enabled {name}"
+msgstr "已启用 {name}"
+
+# AI-TRANSLATED (claude): needs human review
 #: PiFinder/mount_client/report.py PiFinder/server.py
 #: PiFinder/ui/menu_structure.py PiFinder/ui/mount_page.py views/base.html
 #: views/equipment.html
@@ -767,6 +845,31 @@ msgstr "月球速"
 #: PiFinder/ui/menu_structure.py
 msgid "Solar"
 msgstr "太阳速"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/mount_client/control.py
+msgid "Meet"
+msgstr "会合"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/mount_client/control.py
+msgid "No pass in 24 h"
+msgstr "24 小时内无过境"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/mount_client/control.py PiFinder/ui/object_list.py
+msgid "Next pass"
+msgstr "下次过境"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/mount_client/control.py
+msgid "in"
+msgstr "还有"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/mount_client/control.py
+msgid "max"
+msgstr "最高"
 
 # AI-TRANSLATED (claude): needs human review
 #: PiFinder/mount_client/control.py
@@ -1104,11 +1207,27 @@ msgid "Goto failed!"
 msgstr "GOTO 失败！"
 
 # AI-TRANSLATED (claude): needs human review
+#: PiFinder/mount_client/control.py views/network.html
+msgid "Saved"
+msgstr "已保存"
+
+# AI-TRANSLATED (claude): needs human review
 #. TRANSLATORS: the followed object is below the horizon now
 #: PiFinder/mount_client/control.py
 #, python-brace-format
 msgid "{name} set"
 msgstr "{name} 已落下"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/mount_client/control.py
+msgid "Too early"
+msgstr "太早"
+
+# AI-TRANSLATED (claude): needs human review
+#. TRANSLATORS: The user saw the satellite; the time correction follows
+#: PiFinder/mount_client/control.py
+msgid "Seen"
+msgstr "已看到"
 
 # AI-TRANSLATED (claude): needs human review
 #: PiFinder/mount_client/control.py
@@ -1514,6 +1633,8 @@ msgid "Pier side"
 msgstr "镜筒侧"
 
 # AI-TRANSLATED (claude): needs human review
+#. TRANSLATORS: Quick Menu label, at most 8 characters (a Chinese character
+#. counts as two)
 #: PiFinder/mount_client/report.py PiFinder/ui/object_list.py
 msgid "RA"
 msgstr "赤经"
@@ -1614,7 +1735,7 @@ msgstr "完成"
 
 # AI-TRANSLATED (claude): needs human review
 #: PiFinder/mount_client/report.py PiFinder/ui/data_packs.py
-#: PiFinder/ui/nexus_align.py PiFinder/ui/point_model.py
+#: PiFinder/ui/nexus_align.py PiFinder/ui/point_model.py views/satellites.html
 msgid "Failed"
 msgstr "失败"
 
@@ -2398,7 +2519,7 @@ msgid "Download"
 msgstr "下载"
 
 # AI-TRANSLATED (claude): needs human review
-#: PiFinder/ui/data_packs.py views/network.html
+#: PiFinder/ui/data_packs.py views/network.html views/satellites.html
 msgid "Update"
 msgstr "更新"
 
@@ -2406,7 +2527,7 @@ msgstr "更新"
 #: PiFinder/ui/data_packs.py PiFinder/ui/help/content.py
 #: PiFinder/ui/location_list.py PiFinder/ui/number_setting.py views/data.html
 #: views/dev_skysim.html views/locations.html views/mount.html
-#: views/network_item.html
+#: views/network_item.html views/satellites.html
 msgid "Delete"
 msgstr "删除"
 
@@ -2467,7 +2588,7 @@ msgid "Stops the download."
 msgstr "停止下载。"
 
 # AI-TRANSLATED (claude): needs human review
-#: PiFinder/ui/data_packs.py
+#: PiFinder/ui/data_packs.py PiFinder/ui/sat_groups.py views/satellites.html
 msgid "Downloading"
 msgstr "下载中"
 
@@ -3301,6 +3422,16 @@ msgstr "十字"
 
 # AI-TRANSLATED (claude): needs human review
 #: PiFinder/ui/menu_structure.py
+msgid "Sat groups"
+msgstr "卫星组"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/menu_structure.py
+msgid "Update now"
+msgstr "立即更新"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/menu_structure.py
 msgid "No INDI drivers"
 msgstr "无 INDI 驱动"
 
@@ -3361,6 +3492,11 @@ msgstr "跟踪速率"
 #: PiFinder/ui/menu_structure.py
 msgid "Auto"
 msgstr "自动"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/menu_structure.py
+msgid "Max wait"
+msgstr "最长等待"
 
 # AI-TRANSLATED (claude): needs human review
 #: PiFinder/ui/menu_structure.py views/mount.html
@@ -3695,9 +3831,7 @@ msgid "Mark"
 msgstr "标记"
 
 # AI-TRANSLATED (claude): needs human review
-#. TRANSLATORS: Quick Menu label, at most 8 characters (a Chinese character
-#. counts as two)
-#: PiFinder/ui/menu_structure.py PiFinder/ui/object_list.py
+#: PiFinder/ui/menu_structure.py
 msgid "Standard"
 msgstr "标准"
 
@@ -3943,7 +4077,7 @@ msgstr "IMU灵敏度"
 msgid "Very Low"
 msgstr "很低"
 
-#: PiFinder/ui/menu_structure.py
+#: PiFinder/ui/menu_structure.py views/satellites.html
 msgid "Status"
 msgstr "状态"
 
@@ -4031,6 +4165,7 @@ msgstr "开发模式"
 msgid "Show FPS"
 msgstr "显示FPS"
 
+# AI-TRANSLATED (claude): needs human review
 #: PiFinder/ui/menu_structure.py
 msgid "Full Frame"
 msgstr "全画幅"
@@ -4210,7 +4345,7 @@ msgstr "驱动默认"
 
 # AI-TRANSLATED (claude): needs human review
 #. TRANSLATORS: question in the mount confirmation popup; {name} is a
-#. moving object (a comet) that the mount follows.
+#. moving object (a satellite) that the mount follows.
 #: PiFinder/ui/mount_page.py
 #, python-brace-format
 msgid "Follow {name}?"
@@ -4668,18 +4803,56 @@ msgstr "附近"
 
 # AI-TRANSLATED (claude): needs human review
 #: PiFinder/ui/object_list.py
+msgid "Brightest"
+msgstr "最亮"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/object_list.py
+msgid "Distance"
+msgstr "距离"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/object_list.py
+msgid "Opposition"
+msgstr "冲日"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/object_list.py PiFinder/ui/sat_groups.py
+msgid "No groups"
+msgstr "未选择"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/object_list.py PiFinder/ui/sat_groups.py
+msgid "selected"
+msgstr "任何组"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/object_list.py
+#, python-brace-format
+msgid "and {count} more"
+msgstr "及另外 {count} 个"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/object_list.py PiFinder/ui/sat_groups.py views/satellites.html
+msgid "Download failed"
+msgstr "下载失败"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/object_list.py
+msgid "No data yet"
+msgstr "尚无数据"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/object_list.py
+msgid "Sets too old"
+msgstr "轨道根数过旧"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/object_list.py
 msgid "OBJECTS"
 msgstr "目标列表"
 
 # AI-TRANSLATED (claude): needs human review
-#. TRANSLATORS: Quick Menu label, at most 8 characters (a Chinese character
-#. counts as two)
-#: PiFinder/ui/object_list.py
-msgid "Refresh"
-msgstr "刷新"
-
-# AI-TRANSLATED (claude): needs human review
-#. TRANSLATORS: Marking menu option to refresh comet catalog
 #. TRANSLATORS: Quick Menu label, at most 8 characters (a Chinese character
 #. counts as two)
 #: PiFinder/ui/object_list.py
@@ -4690,14 +4863,56 @@ msgstr "排序"
 #. TRANSLATORS: Quick Menu label, at most 8 characters (a Chinese character
 #. counts as two)
 #: PiFinder/ui/object_list.py
-msgid "Nearest"
-msgstr "最近"
+msgid "MAG"
+msgstr "星等"
+
+# AI-TRANSLATED (claude): needs human review
+#. TRANSLATORS: Quick Menu label, at most 8 characters (a Chinese character
+#. counts as two)
+#: PiFinder/ui/object_list.py
+msgid "NEAR"
+msgstr "附近"
+
+# AI-TRANSLATED (claude): needs human review
+#. TRANSLATORS: Quick Menu label, at most 8 characters (a Chinese character
+#. counts as two)
+#: PiFinder/ui/object_list.py
+msgid "STD"
+msgstr "标准"
 
 #. TRANSLATORS: Quick Menu label, at most 8 characters (a Chinese character
 #. counts as two)
 #: PiFinder/ui/object_list.py
 msgid "Filter"
 msgstr "筛选"
+
+# AI-TRANSLATED (claude): needs human review
+#. TRANSLATORS: Quick Menu label, at most 8 characters (a Chinese character
+#. counts as two)
+#: PiFinder/ui/object_list.py
+msgid "OPP"
+msgstr "冲日"
+
+# AI-TRANSLATED (claude): needs human review
+#. TRANSLATORS: Quick Menu label, at most 8 characters (a Chinese character
+#. counts as two)
+#: PiFinder/ui/object_list.py
+msgid "PASS"
+msgstr "过境"
+
+# AI-TRANSLATED (claude): needs human review
+#. TRANSLATORS: Quick Menu label, at most 8 characters (a Chinese character
+#. counts as two)
+#: PiFinder/ui/object_list.py
+msgid "ID"
+msgstr "编号"
+
+# AI-TRANSLATED (claude): needs human review
+#. TRANSLATORS: Quick Menu label, at most 8 characters (a Chinese character
+#. counts as two)
+#: PiFinder/ui/object_list.py
+msgid "Refresh"
+msgstr "刷新"
 
 # AI-TRANSLATED (claude): needs human review
 #: PiFinder/ui/object_list.py PiFinder/ui/software.py
@@ -4721,6 +4936,39 @@ msgstr "加载中..."
 
 # AI-TRANSLATED (claude): needs human review
 #: PiFinder/ui/object_list.py
+msgid "No objects"
+msgstr "无天体"
+
+# AI-TRANSLATED (claude): needs human review
+#. TRANSLATORS: no objects in object list (1/2)
+#: PiFinder/ui/object_list.py
+msgid "match filter"
+msgstr "符合筛选条件"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/object_list.py
+#, python-brace-format
+msgid "{count} satellites"
+msgstr "{count} 颗卫星"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/object_list.py
+#, python-brace-format
+msgid "{count} objects"
+msgstr "{count} 个天体"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/object_list.py
+msgid "none match"
+msgstr "均不符合"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/object_list.py
+msgid "the filter"
+msgstr "筛选条件"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/object_list.py
 #, python-brace-format
 msgid ""
 "Sorting by\n"
@@ -4731,22 +4979,11 @@ msgstr ""
 
 # AI-TRANSLATED (claude): needs human review
 #: PiFinder/ui/object_list.py
-msgid "No objects"
-msgstr "无天体"
-
-# AI-TRANSLATED (claude): needs human review
-#: PiFinder/ui/object_list.py
-msgid "match filter"
-msgstr "符合筛选条件"
-
-# AI-TRANSLATED (claude): needs human review
-#: PiFinder/ui/object_list.py
 #, python-brace-format
 msgid "{catalog_info_1} obj"
 msgstr "{catalog_info_1} 个天体"
 
 # AI-TRANSLATED (claude): needs human review
-#. TRANSLATORS: number of objects in object list
 #: PiFinder/ui/object_list.py
 #, python-brace-format
 msgid ", {catalog_info_2}d old"
@@ -5457,6 +5694,81 @@ msgid "RA/DEC"
 msgstr "RA/Dec"
 
 # AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/sat_groups.py
+msgid "Group empty now"
+msgstr "该组现为空"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/sat_groups.py PiFinder/ui/web_login.py
+#: PiFinder/ui/wifi_connect.py
+msgid "No network"
+msgstr "无网络"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/sat_groups.py
+msgid "Server timeout"
+msgstr "服务器超时"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/sat_groups.py
+msgid "No valid data"
+msgstr "无有效数据"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/sat_groups.py
+msgid "Refused (403)"
+msgstr "被拒绝 (403)"
+
+# AI-TRANSLATED (claude): needs human review
+#. TRANSLATORS: A catalog download was done a short time ago
+#: PiFinder/ui/sat_groups.py
+#, python-brace-format
+msgid "Wait {minutes} min"
+msgstr "等待 {minutes} 分钟"
+
+# AI-TRANSLATED (claude): needs human review
+#. TRANSLATORS: A wait of hours and minutes, for example "Wait 1h45"
+#: PiFinder/ui/sat_groups.py
+#, python-brace-format
+msgid "Wait {hours}h{minutes:02d}"
+msgstr "等待 {hours}h{minutes:02d}"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/sat_groups.py
+msgid "Downloaded"
+msgstr "已下载"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/sat_groups.py
+msgid "Up to date"
+msgstr "已是最新"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/sat_groups.py
+msgid "Download busy"
+msgstr "正在下载"
+
+# AI-TRANSLATED (claude): needs human review
+#. TRANSLATORS: A download of the satellite groups starts
+#: PiFinder/ui/sat_groups.py
+msgid "Updating..."
+msgstr "更新中..."
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/sat_groups.py
+msgid ""
+"Large group:\n"
+"slow passes"
+msgstr ""
+"大型卫星组：\n"
+"过境计算慢"
+
+# AI-TRANSLATED (claude): needs human review
+#: PiFinder/ui/sat_groups.py PiFinder/ui/software.py
+msgid "Update failed"
+msgstr "更新失败"
+
+# AI-TRANSLATED (claude): needs human review
 #: PiFinder/ui/software.py
 #, python-brace-format
 msgid "{title} (invalid build)"
@@ -5505,11 +5817,6 @@ msgstr "恢复失败"
 #: PiFinder/ui/software.py
 msgid "Boot failed"
 msgstr "启动失败"
-
-# AI-TRANSLATED (claude): needs human review
-#: PiFinder/ui/software.py
-msgid "Update failed"
-msgstr "更新失败"
 
 # AI-TRANSLATED (claude): needs human review
 #: PiFinder/ui/software.py
@@ -6141,11 +6448,6 @@ msgstr "ss"
 #: PiFinder/ui/timeentry.py
 msgid "Enter Local Time"
 msgstr "输入本地时间"
-
-# AI-TRANSLATED (claude): needs human review
-#: PiFinder/ui/web_login.py PiFinder/ui/wifi_connect.py
-msgid "No network"
-msgstr "无网络"
 
 # AI-TRANSLATED (claude): needs human review
 #: PiFinder/ui/web_login.py
@@ -7867,7 +8169,7 @@ msgid "Error (meters)"
 msgstr "误差 (米)"
 
 # AI-TRANSLATED (claude): needs human review
-#: views/location_form.html views/locations.html
+#: views/location_form.html views/locations.html views/satellite.html
 msgid "Source"
 msgstr "来源"
 
@@ -8326,11 +8628,6 @@ msgstr "上次扫描：{minutes}分钟前"
 
 # AI-TRANSLATED (claude): needs human review
 #: views/network.html
-msgid "Saved"
-msgstr "已保存"
-
-# AI-TRANSLATED (claude): needs human review
-#: views/network.html
 msgid ""
 "The PiFinder has not seen any networks yet. Enter the name of your "
 "network."
@@ -8417,7 +8714,7 @@ msgid "PiFinder restarted"
 msgstr "PiFinder 已重启"
 
 # AI-TRANSLATED (claude): needs human review
-#: views/obs_night_log.html views/obs_object.html
+#: views/obs_night_log.html views/obs_object.html views/satellite.html
 msgid "alt"
 msgstr "高度"
 
@@ -8577,6 +8874,422 @@ msgid ""
 "This will take approximately 20 seconds and you should be redirected to "
 "the home page."
 msgstr "此过程约需20秒,完成后将自动跳转到主页。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html
+msgid "All satellites"
+msgstr "所有卫星"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html
+#, python-brace-format
+msgid ""
+"The PiFinder has no GPS time. This page uses the system clock ({time} "
+"UTC), which can be wrong."
+msgstr "PiFinder 没有 GPS 时间。此页面使用系统时钟（{time} UTC），可能不准确。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html
+msgid "Web entry"
+msgstr "网页输入"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html views/satellites.html
+msgid "Epoch"
+msgstr "历元"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html
+msgid "Standard magnitude"
+msgstr "标准星等"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html
+msgid "Now"
+msgstr "现在"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html
+msgid "az"
+msgstr "方位"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html
+msgid "below the horizon"
+msgstr "在地平线以下"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html
+msgid "mag"
+msgstr "星等"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html
+msgid "in Earth shadow"
+msgstr "在地球阴影中"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html
+msgid "No position. The elements are not usable for this time."
+msgstr "无位置。轨道根数不适用于此时间。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html views/satellites.html
+msgid "The PiFinder has no location yet."
+msgstr "PiFinder 尚无位置。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html
+msgid "Show on PiFinder"
+msgstr "在 PiFinder 上显示"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html
+msgid "This satellite is disabled. The PiFinder does not list it."
+msgstr "此卫星已停用。PiFinder 不会列出它。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html
+msgid "Passes in the next 3 days"
+msgstr "未来 3 天的过境"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html
+#, python-brace-format
+msgid ""
+"Always up: alt {alt}° az {az}° {dir}. A geostationary satellite stays at "
+"one place in the sky."
+msgstr "始终在地平线以上：高度 {alt}° 方位 {az}° {dir}。地球静止卫星停留在天空中的一个位置。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html
+msgid "Never rises here. A geostationary satellite stays at one place in the sky."
+msgstr "在此地从不升起。地球静止卫星停留在天空中的一个位置。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html
+msgid "A geostationary satellite stays at one place in the sky."
+msgstr "地球静止卫星停留在天空中的一个位置。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html views/satellites.html
+msgid "Rise"
+msgstr "升起"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html views/satellites.html
+msgid "Highest"
+msgstr "最高"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html views/satellites.html
+msgid "Set"
+msgstr "落下"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html views/satellites.html
+msgid "Visible"
+msgstr "可见"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html views/satellites.html
+msgid "Mag"
+msgstr "星等"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellite.html
+msgid "No passes above 10° in the next 3 days."
+msgstr "未来 3 天没有高于 10° 的过境。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "OK"
+msgstr "正常"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "old"
+msgstr "前"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "set"
+msgstr "组"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "sets"
+msgstr "组"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+#, python-brace-format
+msgid "Next try in {wait}"
+msgstr "{wait} 后重试"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+#, python-brace-format
+msgid "Old file: {age}, {count} sets"
+msgstr "旧文件：{age}，{count} 组"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Not downloaded"
+msgstr "未下载"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Satellite catalog"
+msgstr "卫星星表"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+#, python-brace-format
+msgid ""
+"Time: system clock ({time} UTC). The PiFinder has no GPS time, so the "
+"times can be wrong."
+msgstr "时间：系统时钟（{time} UTC）。PiFinder 没有 GPS 时间，因此时间可能不准确。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "In the sky now"
+msgstr "当前在天空中"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Azimuth"
+msgstr "方位角"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Light"
+msgstr "光照"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Sets in"
+msgstr "落下于"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Sunlit"
+msgstr "受光照"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "In shadow"
+msgstr "在阴影中"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Does not set"
+msgstr "不落下"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "No satellite is above the horizon."
+msgstr "地平线以上没有卫星。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "All passes"
+msgstr "所有过境"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Visible passes"
+msgstr "可见过境"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Calculating passes. The page loads again when they are ready."
+msgstr "正在计算过境。完成后页面会重新加载。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "The pass calculation failed. See the log."
+msgstr "过境计算失败。请查看日志。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Computed"
+msgstr "计算于"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "times in"
+msgstr "时间为"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "above"
+msgstr "高于"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Brighter than magnitude"
+msgstr "亮于星等"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Show bright visible passes"
+msgstr "显示明亮的可见过境"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Show all visible passes"
+msgstr "显示所有可见过境"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Show all passes"
+msgstr "显示所有过境"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "No passes in the next 24 hours."
+msgstr "未来 24 小时内没有过境。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "No predictions. The PiFinder needs a location."
+msgstr "无预测。PiFinder 需要位置。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Add satellites"
+msgstr "添加卫星"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid ""
+"Paste element sets in any of these formats: TLE with or without a name "
+"line, or OMM as JSON, CSV, XML or KVN (CelesTrak, Space-Track). You can "
+"also upload a file, or give a NORAD number to get the current elements "
+"from CelesTrak."
+msgstr ""
+"以下列任一格式粘贴轨道根数：带或不带名称行的 TLE，或 JSON、CSV、XML、KVN 格式的 OMM（CelesTrak、Space-"
+"Track）。也可以上传文件，或输入 NORAD 编号从 CelesTrak 获取当前根数。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Element sets"
+msgstr "轨道根数"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Name (optional, for one element set)"
+msgstr "名称（可选，仅用于一组根数）"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "NORAD number (optional)"
+msgstr "NORAD 编号（可选）"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Standard magnitude (optional)"
+msgstr "标准星等（可选）"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "File"
+msgstr "文件"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Add"
+msgstr "添加"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Custom element sets"
+msgstr "自定义轨道根数"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Use"
+msgstr "使用"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Age"
+msgstr "时长"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Element sets older than 30 days are not used."
+msgstr "超过 30 天的轨道根数不会被使用。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid ""
+"A satellite without a check mark stays stored, but the PiFinder does not "
+"list it."
+msgstr "未勾选的卫星仍会保存，但 PiFinder 不会列出它。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "None yet."
+msgstr "暂无。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Corrected by a mount follow"
+msgstr "由赤道仪跟踪修正"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "not in use"
+msgstr "未使用"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid ""
+"A mount follow that you correct with the arrow keys stores a set here. It"
+" replaces the set it corrects until a newer set is downloaded."
+msgstr "用方向键修正的赤道仪跟踪会在此保存一组根数。它会替代被修正的根数，直到下载到更新的根数。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Downloaded element sets"
+msgstr "已下载的轨道根数"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid ""
+"Select the CelesTrak groups that the PiFinder uses. The PiFinder "
+"downloads a selected group at once and updates it every 12 hours when it "
+"has internet."
+msgstr "选择 PiFinder 使用的 CelesTrak 卫星组。PiFinder 会立即下载所选组，并在联网时每 12 小时更新一次。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid ""
+"A group without a check mark is not downloaded and not used. Its file "
+"stays stored."
+msgstr "未勾选的组不会被下载或使用。其文件仍会保存。"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Group"
+msgstr "组"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Large group: the pass prediction takes long on a Pi"
+msgstr "大型卫星组：在 Pi 上预测过境需要较长时间"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "not downloaded"
+msgstr "未下载"
+
+# AI-TRANSLATED (claude): needs human review
+#: views/satellites.html
+msgid "Update selected"
+msgstr "更新所选"
 
 # AI-TRANSLATED (claude): needs human review
 #: views/tools.html
@@ -8828,10 +9541,6 @@ msgstr "执行"
 #~ msgstr "系统升级"
 
 # AI-TRANSLATED (claude): needs human review
-#~ msgid "Updating..."
-#~ msgstr "更新中..."
-
-# AI-TRANSLATED (claude): needs human review
 #~ msgid "Ok! Restarting"
 #~ msgstr "完成！重启中"
 
@@ -8923,10 +9632,6 @@ msgstr "执行"
 #~ msgstr "支架就绪"
 
 # AI-TRANSLATED (claude): needs human review
-#~ msgid "Sync"
-#~ msgstr "同步"
-
-# AI-TRANSLATED (claude): needs human review
 #~ msgid "ARROWS"
 #~ msgstr "方向键"
 
@@ -8962,14 +9667,6 @@ msgstr "执行"
 #~ msgid "PARK MOUNT?"
 #~ msgstr "支架归位？"
 
-# AI-TRANSLATED (claude): needs human review
-#~ msgid "set"
-#~ msgstr "组"
-
-# AI-TRANSLATED (claude): needs human review
-#~ msgid "Network Setup"
-#~ msgstr "网络设置"
-
 #~ msgid "DSO..."
 #~ msgstr "深空天体..."
 
@@ -8977,8 +9674,16 @@ msgstr "执行"
 #~ msgstr "恒星..."
 
 # AI-TRANSLATED (claude): needs human review
-#~ msgid "Session Log"
-#~ msgstr "观测日志"
+#~ msgid "%s is not a valid mount type"
+#~ msgstr "%s 不是有效的望远镜类型"
+
+# AI-TRANSLATED (claude): needs human review
+#~ msgid "Refine stopped"
+#~ msgstr "校正已停止"
+
+# AI-TRANSLATED (claude): needs human review
+#~ msgid "Unknown altitude limit"
+#~ msgstr "未知的高度限制"
 
 # AI-TRANSLATED (claude): needs human review
 #~ msgid "ON"
@@ -8997,6 +9702,29 @@ msgstr "执行"
 # AI-TRANSLATED (claude): needs human review
 #~ msgid "Image..."
 #~ msgstr "图像..."
+
+# AI-TRANSLATED (claude): needs human review
+#~ msgid "Obj Chart..."
+#~ msgstr "天体星图..."
+
+# AI-TRANSLATED (claude): needs human review
+#~ msgid "CONNECT WIFI"
+#~ msgstr "连接WIFI"
+
+# AI-TRANSLATED (claude): needs human review
+#~ msgid "Network Setup"
+#~ msgstr "网络设置"
+
+# AI-TRANSLATED (claude): needs human review
+#~ msgid "The PiFinder shows the password: Start > Web Login"
+#~ msgstr "PiFinder会显示密码：开始 > 网页登录"
+
+# AI-TRANSLATED (claude): needs human review
+#~ msgid ""
+#~ "Leave this empty to keep the "
+#~ "password. Start > Connect WiFi on "
+#~ "the PiFinder shows it."
+#~ msgstr "留空则保留当前密码。PiFinder上的“开始 > 连接WiFi”会显示密码。"
 
 # AI-TRANSLATED (claude): needs human review
 #~ msgid "Observing Session"
@@ -9024,10 +9752,6 @@ msgstr "执行"
 
 #~ msgid "Time: {time}"
 #~ msgstr "时间: {time}"
-
-# AI-TRANSLATED (claude): needs human review
-#~ msgid "Obj Chart..."
-#~ msgstr "天体星图..."
 
 # AI-TRANSLATED (claude): needs human review
 #~ msgid "Need GPS lock"
@@ -9067,4 +9791,28 @@ msgstr "执行"
 #~ "the platform and take two or three"
 #~ " solves."
 #~ msgstr "校准赤道平台。转动平台并完成两到三次解算。"
+
+# AI-TRANSLATED (claude): needs human review
+#~ msgid "Small bodies..."
+#~ msgstr "小天体..."
+
+# AI-TRANSLATED (claude): needs human review
+#~ msgid "Satellites..."
+#~ msgstr "人造卫星..."
+
+# AI-TRANSLATED (claude): needs human review
+#~ msgid "Session Log"
+#~ msgstr "观测日志"
+
+# AI-TRANSLATED (claude): needs human review
+#~ msgid "Nearest"
+#~ msgstr "最近"
+
+# AI-TRANSLATED (claude): needs human review
+#~ msgid "Connect WiFi"
+#~ msgstr "连接WiFi"
+
+# AI-TRANSLATED (claude): needs human review
+#~ msgid "Push-To Axes"
+#~ msgstr "Push-To 轴"
 
